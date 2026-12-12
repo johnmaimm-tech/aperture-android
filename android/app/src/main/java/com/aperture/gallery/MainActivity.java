@@ -979,6 +979,18 @@ public class MainActivity extends Activity {
         public void renamePerson(int id, String label) { faceEngine.renamePerson(id, label); }
 
         @JavascriptInterface
+        public String getPersonFaces(int personId) { return faceEngine.getPersonFaces(personId); }
+
+        @JavascriptInterface
+        public void mergePeople(int src, int dst) { faceEngine.mergePeople(src, dst); }
+
+        @JavascriptInterface
+        public void splitFace(int faceId) { faceEngine.splitFace(faceId); }
+
+        @JavascriptInterface
+        public void reassignFace(int faceId, int personId) { faceEngine.reassignFace(faceId, personId); }
+
+        @JavascriptInterface
         public void refresh() {
             cachedMedia = null;
             cachedTrashed = null;

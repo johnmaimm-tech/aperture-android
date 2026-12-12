@@ -381,6 +381,73 @@ public class FaceEngine {
         } catch (Exception ignored) {}
     }
 
+    public String getPersonFaces(int personId) {
+        JSONArray arr = new JSONArray();
+        try {
+            SQLiteDatabase d = db.getReadableDatabase();
+            Cursor c = d.rawQuery("SELECT id, item_key FROM faces WHERE person_id=? ORDER BY id",
+                    new String[]{String.valueOf(personId)});
+            while (c.moveToNext()) {
+                JSONObject o = new JSONObject();
+                o.put("id", c.getInt(0));
+                o.put("key", c.getString(1));
+                arr.put(o);
+            }
+            c.close();
+        } catch (Exception ignored) {}
+        return arr.toString();
+    }
+
+    private void recompute(int personId) {
+        SQLiteDatabase d = db.getWritableDatabase();
+        Cursor c = d.rawQuery("SELECT emb FROM faces WHERE person_id=" + personId, null);
+        float[] sum = new float[DIM]; int n = 0;
+        while (c.moveToNext()) {
+            float[] e = toFloats(c.getBlob(0));
+            for (int i = 0; i < DIM; i++) sum[i] += e[i];
+            n++;
+        }
+        c.close();
+        if (n == 0) { d.delete("people", "id=" + personId, null); return; }
+        normalize(sum);
+        ContentValues v = new ContentValues();
+        v.put("centroid", toBytes(sum)); v.put("n", n);
+        d.update("people", v, "id=" + personId, null);
+    }
+
+    public void mergePeople(int src, int dst) {
+        if (src == dst) return;
+        SQLiteDatabase d = db.getWritableDatabase();
+        d.execSQL("UPDATE faces SET person_id=" + dst + " WHERE person_id=" + src);
+        d.delete("people", "id=" + src, null);
+        recompute(dst);
+    }
+
+    public void splitFace(int faceId) {
+        SQLiteDatabase d = db.getWritableDatabase();
+        Cursor c = d.rawQuery("SELECT emb, person_id FROM faces WHERE id=" + faceId, null);
+        if (!c.moveToFirst()) { c.close(); return; }
+        float[] e = toFloats(c.getBlob(0)); int old = c.getInt(1); c.close();
+        ContentValues v = new ContentValues();
+        v.put("centroid", toBytes(e)); v.put("n", 1);
+        int pid = (int) d.insert("people", null, v);
+        ContentValues u = new ContentValues();
+        u.put("person_id", pid);
+        d.update("faces", u, "id=" + faceId, null);
+        recompute(old);
+    }
+
+    public void reassignFace(int faceId, int personId) {
+        SQLiteDatabase d = db.getWritableDatabase();
+        Cursor c = d.rawQuery("SELECT person_id FROM faces WHERE id=" + faceId, null);
+        int old = -1; if (c.moveToFirst()) old = c.getInt(0); c.close();
+        ContentValues u = new ContentValues();
+        u.put("person_id", personId);
+        d.update("faces", u, "id=" + faceId, null);
+        if (old >= 0 && old != personId) recompute(old);
+        recompute(personId);
+    }
+
     public File faceFile(int id) {
         return new File(activity.getFilesDir(), "faces/" + id + ".jpg");
     }

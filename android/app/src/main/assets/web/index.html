@@ -1688,6 +1688,49 @@ function openPerson(id,name){
  try{PERSON_MEDIA=new Set(JSON.parse(window.ApertureMedia.getPersonMedia(id)||'[]'))}catch(e){PERSON_MEDIA=new Set()}
  go('photos',{view:'person',k:String(id),label:name});
  BACK=()=>go('people');
+ $('head').innerHTML='<div class="banner">'+svg('i-people')+'<div style="flex:1"><b>'+esc(name)+'</b> · '+PERSON_MEDIA.size+' photos</div><button class="chipbtn" id="manageFaces">Manage faces</button></div>';
+ const mf=$('manageFaces');if(mf)mf.onclick=()=>openFaceManager(id,name);
+}
+function afterFaceChange(personId){
+ try{PERSON_MEDIA=new Set(JSON.parse(window.ApertureMedia.getPersonMedia(personId)||'[]'))}catch(e){}
+ if(S.tab==='photos'&&S.view.view==='person'){reset();
+  $('head').innerHTML='<div class="banner">'+svg('i-people')+'<div style="flex:1"><b>'+esc(S.view.label||'Person')+'</b> · '+PERSON_MEDIA.size+' photos</div><button class="chipbtn" id="manageFaces">Manage faces</button></div>';
+  const mf=$('manageFaces');if(mf)mf.onclick=()=>openFaceManager(+S.view.k,S.view.label||'Person');}
+ toast('Updated');
+}
+function openMergePicker(srcId){
+ let people=[];try{people=JSON.parse(window.ApertureMedia.getPeople()||'[]')}catch(e){}
+ const src=people.find(p=>p.id===srcId);
+ let h='<h3>Merge “'+esc((src&&src.label)||('Person '+srcId))+'” into…</h3><div class="sub">Moves all its faces into another person</div><div class="cards">';
+ people.filter(p=>p.id!==srcId).forEach(p=>{h+='<button class="card" data-mg="'+p.id+'"><div class="ico">'+svg('i-people')+'</div><div class="m"><b>'+esc(p.label||('Person '+p.id))+'</b><small>'+p.n+' photos</small></div></button>'});
+ h+='</div><div class="sheetbtns"><button id="mgX">Cancel</button></div>';
+ sheet(h);
+ $('mgX').onclick=closeSheet;
+ $$('#sheet [data-mg]').forEach(b=>b.onclick=()=>{
+  if(!confirm('Merge these people? This cannot be undone.'))return;
+  try{window.ApertureMedia.mergePeople(srcId,+b.dataset.mg)}catch(e){}
+  closeSheet();localPeopleTab();toast('Merged');
+ });
+}
+function openFaceManager(id,name){
+ let faces=[];try{faces=JSON.parse(window.ApertureMedia.getPersonFaces(id)||'[]')}catch(e){}
+ let h='<h3>'+esc(name)+'</h3><div class="sub">'+faces.length+' faces · tap one to move it</div>'+
+  '<div style="display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin:10px 0">';
+ faces.forEach(f=>{h+='<button data-face="'+f.id+'" style="aspect-ratio:1;border-radius:10px;overflow:hidden;border:1px solid var(--line);padding:0;background:var(--s2)"><img src="https://aperture.local/face/'+f.id+'" style="width:100%;height:100%;object-fit:cover" loading="lazy"></button>'});
+ h+='</div><div class="sheetbtns"><button id="fmX">Close</button></div>';
+ sheet(h);
+ $('fmX').onclick=closeSheet;
+ $$('#sheet [data-face]').forEach(b=>b.onclick=()=>openFaceActions(+b.dataset.face,id,name));
+}
+function openFaceActions(faceId,personId,name){
+ let people=[];try{people=JSON.parse(window.ApertureMedia.getPeople()||'[]')}catch(e){}
+ let h='<h3>Move this face</h3><div class="sheetbtns"><button class="p" id="faNew">'+svg('i-plus')+'New person</button></div><div class="cards">';
+ people.filter(p=>p.id!==personId).forEach(p=>{h+='<button class="card" data-mv="'+p.id+'"><div class="ico">'+svg('i-people')+'</div><div class="m"><b>'+esc(p.label||('Person '+p.id))+'</b><small>'+p.n+' photos</small></div></button>'});
+ h+='</div><div class="sheetbtns"><button id="faX">Back</button></div>';
+ sheet(h);
+ $('faNew').onclick=()=>{try{window.ApertureMedia.splitFace(faceId)}catch(e){}closeSheet();afterFaceChange(personId)};
+ $('faX').onclick=()=>openFaceManager(personId,name);
+ $$('#sheet [data-mv]').forEach(b=>b.onclick=()=>{try{window.ApertureMedia.reassignFace(faceId,+b.dataset.mv)}catch(e){}closeSheet();afterFaceChange(personId)});
 }
 window.aperturePeopleReady=function(){
  if(S.tab==='people'){localPeopleTab();return}
@@ -1702,7 +1745,7 @@ async function localPeopleTab(){
  let h='<div class="banner">'+svg('i-people')+'<div style="flex:1"><b>Face scan</b><br>'+
   (st.processed||0)+' / '+(st.total||0)+' photos · '+(st.faces||0)+' faces · '+(st.people||0)+' people</div>'+
   (st.running?'<button class="chipbtn" id="fStop">Stop</button>':'<button class="chipbtn" id="fStart">Scan</button>')+'</div>';
- h+='<div class="h"><b>People</b><span class="ln"></span><span class="ct">'+people.length+'</span></div><div class="cards">';
+ h+='<div class="h"><b>People</b><span class="ln"></span><span class="ct">'+people.length+' · hold to merge</span></div><div class="cards">';
  people.forEach(p=>{
   const nm=p.label||('Person '+p.id);
   h+='<button class="card" data-person="'+p.id+'" data-pn="'+esc(nm)+'">'+
@@ -1715,9 +1758,14 @@ async function localPeopleTab(){
  $('head').innerHTML=h;$('status').innerHTML='';
  const fs=$('fStart');if(fs)fs.onclick=()=>{try{window.ApertureMedia.startFaceScan()}catch(e){}setTimeout(localPeopleTab,400)};
  const fp=$('fStop');if(fp)fp.onclick=()=>{try{window.ApertureMedia.stopFaceScan()}catch(e){}setTimeout(localPeopleTab,400)};
- $$('#head [data-person]').forEach(c=>c.onclick=e=>{
-  if(e.target.closest('[data-ren]'))return;
-  openPerson(+c.dataset.person,c.dataset.pn);
+ $$('#head [data-person]').forEach(c=>{
+  c.onclick=e=>{
+   if(e.target.closest('[data-ren]'))return;
+   openPerson(+c.dataset.person,c.dataset.pn);
+  };
+  let mt=null;
+  c.addEventListener('pointerdown',()=>{mt=setTimeout(()=>{mt=null;openMergePicker(+c.dataset.person)},650)});
+  ['pointerup','pointerleave','pointercancel'].forEach(ev=>c.addEventListener(ev,()=>{if(mt){clearTimeout(mt);mt=null}}));
  });
  $$('#head [data-ren]').forEach(sp=>sp.onclick=e=>{
   e.stopPropagation();const id=+sp.dataset.ren;
