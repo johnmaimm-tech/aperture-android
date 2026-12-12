@@ -961,6 +961,13 @@ const API_BASE=window.ApertureMedia?'https://aperture-szlu.onrender.com':'';
 if(API_BASE){const _af=window.fetch.bind(window);
  window.fetch=(u,o)=>_af(typeof u==='string'&&u.charAt(0)==='/'?API_BASE+u:u,o);}
 const $=i=>document.getElementById(i);
+let FAV={};try{FAV=JSON.parse(localStorage.getItem('aperture.local.fav')||'{}')}catch(e){FAV={}}
+const saveFav=()=>{try{localStorage.setItem('aperture.local.fav',JSON.stringify(FAV))}catch(e){}};
+function toggleLocalFav(id){if(FAV[id])delete FAV[id];else FAV[id]=1;saveFav();
+ const L=window._apLocalMedia||[];const it=L.find(x=>String(x.id)===String(id));
+ if(it)it.favorite=FAV[id]?1:0;return !!FAV[id]}
+function syncLocalFavs(){const L=window._apLocalMedia;if(Array.isArray(L))L.forEach(it=>{it.favorite=FAV[it.id]?1:0})}
+const sid=v=>String(v).indexOf('phone_')===0?String(v):+v;
 const $$=(s,r)=>(r||document).querySelectorAll(s);
 const esc=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
@@ -1106,14 +1113,24 @@ async function loadMore(){
    }
   }
 
+  syncLocalFavs();
   const query=(S.q||'').toLowerCase();
+  const vv=S.view.view;
   const filtered=local.filter(it=>{
+   if(vv==='bucket'&&String(it.bucket_id)!==String(S.view.k))return false;
+   if(vv==='videos'&&it.kind!=='video')return false;
+   if(vv==='fav'&&!FAV[it.id])return false;
    if(S.kind&&S.kind!=='all'&&it.kind!==S.kind)return false;
-   if(S.fav)return false;
+   if(S.fav&&!FAV[it.id])return false;
    if(query&&!String(it.name||'').toLowerCase().includes(query))return false;
    return true;
   });
 
+  const sorters={new:(a,b)=>(b.taken_at||0)-(a.taken_at||0),
+   old:(a,b)=>(a.taken_at||0)-(b.taken_at||0),
+   name:(a,b)=>String(a.name||'').localeCompare(String(b.name||'')),
+   big:(a,b)=>(b.size||0)-(a.size||0)};
+  filtered.sort(sorters[S.sort]||sorters.new);
   const start=S.localOff||0;
   if(start<filtered.length){
    const batch=filtered.slice(start,start+60);
@@ -1176,7 +1193,7 @@ window.apertureMediaReady=function(){
  if(S.tab==='photos')reset();
 };
 function reset(){resetAll();$('body').innerHTML=skels(12);loadMore()}
-function paint(){$$('#body .t').forEach(t=>t.classList.toggle('on',S.sel.has(+t.dataset.id)))}
+function paint(){$$('#body .t').forEach(t=>t.classList.toggle('on',S.sel.has(sid(t.dataset.id))))}
 function toggleSel(id){if(S.sel.has(id))S.sel.delete(id);else S.sel.add(id);
  if(!S.sel.size)S.selMode=false;paint();selBar();
  if(navigator.vibrate)navigator.vibrate(8)}
@@ -1203,6 +1220,9 @@ function selBar(){
  }else if(S.tab==='trash'){
   acts+=action('restore','Restore','i-restore');
   acts+=action('forever','Delete forever','i-trash','dg');
+ }else if(window.ApertureMedia&&S.tab==='photos'){
+  acts+=action('fav','Favourite','i-star');
+  acts+=action('dl','Save a copy','i-dl');
  }else{
   acts+=action('trash','Move to Trash','i-trash','dg');
   acts+=action('move','Move','i-move');
@@ -1221,7 +1241,7 @@ function selBar(){
 }
 function doAct(a){const ids=[...S.sel];
  if(a==='cancel'){S.sel.clear();S.selMode=false;paint();selBar();return}
- if(a==='all'){$$('#body .t').forEach(t=>S.sel.add(+t.dataset.id));paint();selBar();return}
+ if(a==='all'){$$('#body .t').forEach(t=>S.sel.add(sid(t.dataset.id)));paint();selBar();return}
  if(!ids.length)return;
  if(a==='trash')return trashSel(ids);
  if(a==='restore')return restoreSel(ids);
@@ -1332,12 +1352,32 @@ async function foreverSel(ids){
   ids.forEach(()=>prog.ok());prog.done((r.deleted||0)+' permanently deleted');
   S.sel.clear();S.selMode=false;selBar();reset()
  }catch(e){prog.done('Delete failed');toast(e.message,'bad')}}
-async function favSel(ids){prog.start(ids.length,'Favouriting');
+async function favSel(ids){
+ if(window.ApertureMedia&&ids.every(id=>String(id).indexOf('phone_')===0)){
+  const on=ids.some(id=>!FAV[id]);
+  ids.forEach(id=>{if(on)FAV[id]=1;else delete FAV[id];
+   const b=document.querySelector('.t[data-id="'+id+'"]');if(!b)return;
+   const f=b.querySelector('.fav');
+   if(on&&!f&&S.badges)b.insertAdjacentHTML('beforeend','<span class="fav">'+svg('i-star')+'</span>');
+   if(!on&&f)f.remove()});
+  saveFav();syncLocalFavs();
+  S.sel.clear();S.selMode=false;paint();selBar();
+  toast(on?'Added to favourites':'Removed from favourites');
+  if(S.fav||S.view.view==='fav')reset();
+  return;
+ }
+ prog.start(ids.length,'Favouriting');
  for(const id of ids){prog.item(String(id));
   try{await post('/api/fav',{id,value:1});prog.ok()}catch(e){prog.fail(String(id),e.message)}}
  prog.done('Favourited');S.sel.clear();S.selMode=false;selBar();
  A=await get('/api/albums');reset()}
-async function downloadLocal(ids){prog.start(ids.length,'Downloading');
+async function downloadLocal(ids){
+ if(window.ApertureMedia&&ids.every(id=>String(id).indexOf('phone_')===0)){
+  ids.forEach(id=>{try{window.ApertureMedia.saveCopy(String(id).replace(/^phone_/,''))}catch(e){}});
+  toast('Saving '+ids.length+' item'+(ids.length>1?'s':'')+' to Downloads');
+  S.sel.clear();S.selMode=false;paint();selBar();return;
+ }
+ prog.start(ids.length,'Downloading');
  for(let i=0;i<ids.length;i++){const it=S.items.find(x=>x.id===ids[i]);
   const name=(it&&it.name)||('file-'+ids[i]);
   prog.item(name+' ('+(i+1)+' of '+ids.length+')');
@@ -1371,14 +1411,22 @@ function closeLB(){const v=$('lbStage').querySelector('video');if(v)v.pause();
 $('lbX').onclick=closeLB;
 $('lbPrev').onclick=()=>{if(LB.i>0)openLB(LB.i-1)};
 $('lbNext').onclick=()=>{if(LB.i<S.items.length-1)openLB(LB.i+1)};
-$('lbFav').onclick=async()=>{const it=S.items[LB.i];if(!it)return;if(it.local)return toast('Phone file favourites are not available yet','warn');
+$('lbFav').onclick=async()=>{const it=S.items[LB.i];if(!it)return;
+ if(it.local){const on=toggleLocalFav(it.id);it.favorite=on?1:0;
+  $('lbFav').style.color=on?'var(--warn)':'';
+  const t=document.querySelector('.t[data-id="'+it.id+'"] .fav');
+  const b=document.querySelector('.t[data-id="'+it.id+'"]');
+  if(on&&!t&&b&&S.badges)b.insertAdjacentHTML('beforeend','<span class="fav">'+svg('i-star')+'</span>');
+  if(!on&&t)t.remove();
+  if(S.fav||S.view.view==='fav'){closeLB();reset()}
+  return;}
  it.favorite=it.favorite?0:1;await post('/api/fav',{id:it.id,value:it.favorite});openLB(LB.i);
  const t=document.querySelector('.t[data-id="'+it.id+'"] .fav');
  const b=document.querySelector('.t[data-id="'+it.id+'"]');
  if(it.favorite&&!t&&b)b.insertAdjacentHTML('beforeend','<span class="fav">'+svg('i-star')+'</span>');
  if(!it.favorite&&t)t.remove()};
-$('lbInfo').onclick=()=>{const it=S.items[LB.i];if(it){if(it.local)return toast('Phone file details are not available here','');openInfo(it.id)}};
-$('lbAct').onclick=async()=>{const it=S.items[LB.i];if(!it)return;if(it.local)return toast('Phone files are not changed by server actions','warn');
+$('lbInfo').onclick=()=>{const it=S.items[LB.i];if(it){openInfo(it.id)}};
+$('lbAct').onclick=async()=>{const it=S.items[LB.i];if(!it)return;if(it.local)return toast('Phone trash arrives in the next update','warn');
  if(S.tab==='cloud'){
   if(it.storage_state==='both'){await post('/api/cloud/delete-from-phone',{ids:[it.id]});
    toast('Removed from phone')}
@@ -1500,9 +1548,7 @@ $('body').addEventListener('click',e=>{
 
  if(S.selMode){
   e.preventDefault();
-  if(item&&item.local)
-   return toast('Phone files cannot be included in server actions','warn');
-  toggleSel(+id);
+  toggleSel(sid(id));
   return;
  }
 
@@ -1513,8 +1559,8 @@ $('body').addEventListener('click',e=>{
  if(n>=0)openLB(n)
 });
 let LP=null,SUP=false;
-$('body').addEventListener('pointerdown',e=>{const t=e.target.closest('.t');if(!t||String(t.dataset.id).startsWith('phone_'))return;SUP=false;
- LP=setTimeout(()=>{LP=null;SUP=true;S.selMode=true;toggleSel(+t.dataset.id);
+$('body').addEventListener('pointerdown',e=>{const t=e.target.closest('.t');if(!t)return;SUP=false;
+ LP=setTimeout(()=>{LP=null;SUP=true;S.selMode=true;toggleSel(sid(t.dataset.id));
   if(navigator.vibrate)navigator.vibrate(18)},440)});
 ['pointerup','pointercancel'].forEach(ev=>$('body').addEventListener(ev,()=>{
  if(LP){clearTimeout(LP);LP=null}}));
@@ -1556,7 +1602,75 @@ function go(tab,arg){resetAll();S.tab=tab;
  else if(tab==='cloud'){setTitle('Cloud','Stored on Internet Archive');cloudTab()}
  else if(tab==='albums'){setTitle('Albums','Grouped by app');albumsTab()}
  else{setTitle('People','Grouped on this phone');peopleTab()}}
-async function albumsTab(){A=await get('/api/albums').catch(()=>A);
+async function localAlbumsTab(){
+ if(window.ApertureMedia.hasPermission&&!window.ApertureMedia.hasPermission()){
+  $('head').innerHTML='<div class="empty"><div class="big">'+svg('i-image')+
+   '</div><b>Allow access to your photos</b><button class="chipbtn" id="permBtn2">Allow access</button></div>';
+  const pb=$('permBtn2');if(pb)pb.onclick=()=>window.ApertureMedia.requestPermission();
+  return;
+ }
+ let L=window._apLocalMedia;
+ if(!Array.isArray(L)){
+  try{L=JSON.parse(window.ApertureMedia.getMedia()||'[]')}catch(e){L=[]}
+  if(!Array.isArray(L))L=[];
+  window._apLocalMedia=L;
+ }
+ syncLocalFavs();
+ const buckets=new Map();
+ let vids=0,favs=0,bytes=0;
+ L.forEach(it=>{
+  bytes+=it.size||0;
+  if(it.kind==='video')vids++;
+  if(FAV[it.id])favs++;
+  const k=String(it.bucket_id||it.bucket||'other');
+  if(!buckets.has(k))buckets.set(k,{id:k,name:it.bucket||'Photos',n:0,bytes:0,cover:it.thumb_url||''});
+  const b=buckets.get(k);b.n++;b.bytes+=it.size||0;
+ });
+ const views=JSON.parse(localStorage.getItem('aperture.views')||'[]');
+ let h='';
+ if(views.length){h+='<div class="h"><b>Saved views</b><span class="ln"></span><span class="ct">hold to delete</span></div><div class="cards">';
+  views.forEach((v,i)=>h+='<button class="card" data-vw="'+i+'"><div class="ico">'+svg('i-star')+
+   '</div><div class="m"><b>'+esc(v.name)+'</b><small>'+esc(v.sort)+' · '+esc(v.kind)+'</small></div></button>');
+  h+='</div>'}
+ h+='<div class="h"><b>Library</b><span class="ln"></span><span class="ct">'+L.length+' items · '+kb(bytes)+'</span></div><div class="cards">'+
+  '<button class="card" data-lv="all"><div class="ico">'+svg('i-grid')+'</div><div class="m"><b>All photos and videos</b><small>Everything on this phone</small></div><span class="n">'+L.length+'</span></button>'+
+  '<button class="card" data-lv="videos"><div class="ico">'+svg('i-play')+'</div><div class="m"><b>Videos</b><small>Clips and recordings</small></div><span class="n">'+vids+'</span></button>'+
+  '<button class="card" data-lv="fav"><div class="ico">'+svg('i-star')+'</div><div class="m"><b>Favourites</b><small>Starred on this phone</small></div><span class="n">'+favs+'</span></button></div>';
+ const list=[...buckets.values()].sort((a,b)=>b.n-a.n);
+ h+='<div class="h"><b>Folders</b><span class="ln"></span><span class="ct">'+list.length+' albums</span></div><div class="cards">';
+ list.forEach(b=>{
+  h+='<button class="card" data-bk="'+esc(b.id)+'" data-bn="'+esc(b.name)+'">'+
+   '<div class="ico"'+(b.cover?' style="background-image:url(\''+b.cover+'\');background-size:cover;background-position:center"':'')+'>'+
+   (b.cover?'':svg('i-folder'))+'</div>'+
+   '<div class="m"><b>'+esc(b.name)+'</b><small>'+b.n+' items · '+kb(b.bytes)+'</small></div>'+
+   '<span class="n">'+b.n+'</span></button>';
+ });
+ h+='</div>';
+ if(!L.length)h='<div class="empty"><div class="big">'+svg('i-image')+'</div><b>No phone media yet</b>Photos and videos you add will appear here automatically.</div>';
+ $('head').innerHTML=h;
+ $('status').innerHTML='';
+ $$('#head [data-lv]').forEach(c=>c.onclick=()=>{
+  const v=c.dataset.lv;
+  go('photos',{view:v,label:v==='all'?'All photos':v==='videos'?'Videos':'Favourites'});
+  BACK=()=>go('albums');
+ });
+ $$('#head [data-bk]').forEach(c=>c.onclick=()=>{
+  go('photos',{view:'bucket',k:c.dataset.bk,label:c.dataset.bn});
+  BACK=()=>go('albums');
+ });
+ $$('#head [data-vw]').forEach(c=>{
+  c.onclick=()=>{const v=views[+c.dataset.vw];
+   Object.assign(S,{q:v.q||'',sort:v.sort,kind:v.kind,fav:v.fav,group:v.group});
+   $('q').value=S.q;prefs();go('photos',v.view);BACK=()=>go('albums')};
+  let t=null;
+  c.addEventListener('pointerdown',()=>{t=setTimeout(()=>{
+   const vs=JSON.parse(localStorage.getItem('aperture.views')||'[]');
+   vs.splice(+c.dataset.vw,1);localStorage.setItem('aperture.views',JSON.stringify(vs));
+   toast('View deleted');albumsTab()},650)});
+  ['pointerup','pointerleave','pointercancel'].forEach(e=>c.addEventListener(e,()=>{if(t){clearTimeout(t);t=null}}));
+ });
+}
+async function albumsTab(){if(window.ApertureMedia)return localAlbumsTab();A=await get('/api/albums').catch(()=>A);
  if(!A){$('finderHost').innerHTML='<div class="empty"><div class="big">'+svg('i-folder')+
   '</div><b>Albums unavailable offline</b>Local folder albums arrive in the next update.</div>';return}
  const views=JSON.parse(localStorage.getItem('aperture.views')||'[]');
