@@ -1137,6 +1137,7 @@ async function loadMore(){
    if(vv==='fav'&&!FAV[it.id])return false;
    if(vv==='place'&&placeKey(it)!==S.view.k)return false;
    if(vv==='nogps'&&placeKey(it))return false;
+   if(vv==='person'&&!PERSON_MEDIA.has(String(it.id)))return false;
    if(S.kind&&S.kind!=='all'&&it.kind!==S.kind)return false;
    if(S.fav&&!FAV[it.id])return false;
    if(query&&!String(it.name||'').toLowerCase().includes(query))return false;
@@ -1246,6 +1247,7 @@ window.apertureMediaReady=function(){
  S.localOff=0;
  if(S.tab==='trash'&&window.ApertureMedia){trashTab();return}
  if(S.tab==='places'&&window.ApertureMedia){placesTab();return}
+ if(S.tab==='people'&&window.ApertureMedia){localPeopleTab();return}
  if(S.tab==='photos')reset();
 };
 function reset(){resetAll();$('body').innerHTML=skels(12);loadMore()}
@@ -1681,6 +1683,51 @@ function go(tab,arg){resetAll();S.tab=tab;
  else if(tab==='albums'){setTitle('Albums','Grouped by app');albumsTab()}
  else if(tab==='places'){setTitle('Places','Grouped by location');placesTab()}
  else{setTitle('People','Grouped on this phone');peopleTab()}}
+let PERSON_MEDIA=new Set();
+function openPerson(id,name){
+ try{PERSON_MEDIA=new Set(JSON.parse(window.ApertureMedia.getPersonMedia(id)||'[]'))}catch(e){PERSON_MEDIA=new Set()}
+ go('photos',{view:'person',k:String(id),label:name});
+ BACK=()=>go('people');
+}
+window.aperturePeopleReady=function(){
+ if(S.tab==='people'){localPeopleTab();return}
+ if(S.tab==='photos'&&S.view.view==='person'){
+  try{PERSON_MEDIA=new Set(JSON.parse(window.ApertureMedia.getPersonMedia(S.view.k)||'[]'))}catch(e){}
+  reset();
+ }
+};
+async function localPeopleTab(){
+ let st={};try{st=JSON.parse(window.ApertureMedia.faceScanStatus()||'{}')}catch(e){}
+ let people=[];try{people=JSON.parse(window.ApertureMedia.getPeople()||'[]')}catch(e){}
+ let h='<div class="banner">'+svg('i-people')+'<div style="flex:1"><b>Face scan</b><br>'+
+  (st.processed||0)+' / '+(st.total||0)+' photos · '+(st.faces||0)+' faces · '+(st.people||0)+' people</div>'+
+  (st.running?'<button class="chipbtn" id="fStop">Stop</button>':'<button class="chipbtn" id="fStart">Scan</button>')+'</div>';
+ h+='<div class="h"><b>People</b><span class="ln"></span><span class="ct">'+people.length+'</span></div><div class="cards">';
+ people.forEach(p=>{
+  const nm=p.label||('Person '+p.id);
+  h+='<button class="card" data-person="'+p.id+'" data-pn="'+esc(nm)+'">'+
+   '<div class="ico"'+(p.cover?' style="background-image:url(\''+p.cover+'\');background-size:cover;background-position:center"':'')+'>'+(p.cover?'':svg('i-people'))+'</div>'+
+   '<div class="m"><b>'+esc(nm)+'</b><small>'+p.n+' photos</small></div>'+
+   '<span class="pen" data-ren="'+p.id+'">'+svg('i-edit')+'</span></button>';
+ });
+ h+='</div>';
+ if(!people.length)h+='<div class="empty"><div class="big">'+svg('i-people')+'</div><b>No people yet</b>Run a face scan to group photos by person. Everything stays on your device.</div>';
+ $('head').innerHTML=h;$('status').innerHTML='';
+ const fs=$('fStart');if(fs)fs.onclick=()=>{try{window.ApertureMedia.startFaceScan()}catch(e){}setTimeout(localPeopleTab,400)};
+ const fp=$('fStop');if(fp)fp.onclick=()=>{try{window.ApertureMedia.stopFaceScan()}catch(e){}setTimeout(localPeopleTab,400)};
+ $$('#head [data-person]').forEach(c=>c.onclick=e=>{
+  if(e.target.closest('[data-ren]'))return;
+  openPerson(+c.dataset.person,c.dataset.pn);
+ });
+ $$('#head [data-ren]').forEach(sp=>sp.onclick=e=>{
+  e.stopPropagation();const id=+sp.dataset.ren;
+  const cur=people.find(x=>x.id===id);
+  const n=prompt('Name this person:',(cur&&cur.label)||'');if(n===null)return;
+  try{window.ApertureMedia.renamePerson(id,n)}catch(err){}
+  localPeopleTab();
+ });
+ if(st.running)setTimeout(()=>{if(S.tab==='people')localPeopleTab()},1500);
+}
 window.aperturePlacesReady=function(){
  if(S.tab==='places'){placesTab();return}
  if(S.tab==='photos'&&(S.view.view==='place'||S.view.view==='nogps'))reset();
@@ -2292,7 +2339,7 @@ const PRESETS={fast:{size:512,min:40,det:.7,workers:4},
  thorough:{size:1280,min:24,det:.55,workers:2}};
 let PQ={busy:false,off:0,limit:120,name:'',preset:'balanced'};
 const pname=p=>(p&&p.label)||('Person '+(p?p.id:''));
-async function peopleTab(){
+async function peopleTab(){if(window.ApertureMedia)return localPeopleTab();
  const st=await get('/api/faces/status').catch(()=>({available:false,why:'unreachable'}));
  const pl=await get('/api/people').catch(()=>({people:[],pairs:[]}));
  PEOPLE=pl.people||[];PAIRS=pl.pairs||[];

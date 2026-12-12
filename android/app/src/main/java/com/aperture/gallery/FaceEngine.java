@@ -1,0 +1,395 @@
+package com.aperture.gallery;
+
+import android.app.Activity;
+import android.content.ContentUris;
+import android.content.ContentValues;
+import android.content.Context;
+import android.database.Cursor;
+import android.database.sqlite.SQLiteDatabase;
+import android.database.sqlite.SQLiteOpenHelper;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.graphics.Matrix;
+import android.graphics.PointF;
+import android.graphics.Rect;
+import android.net.Uri;
+import android.provider.MediaStore;
+
+import androidx.exifinterface.media.ExifInterface;
+
+import com.google.android.gms.tasks.Tasks;
+import com.google.mlkit.vision.common.InputImage;
+import com.google.mlkit.vision.face.Face;
+import com.google.mlkit.vision.face.FaceDetection;
+import com.google.mlkit.vision.face.FaceDetector;
+import com.google.mlkit.vision.face.FaceDetectorOptions;
+import com.google.mlkit.vision.face.FaceLandmark;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+import org.tensorflow.lite.Interpreter;
+
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.nio.FloatBuffer;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+public class FaceEngine {
+
+    public interface Callback { void onPeopleUpdated(); }
+
+    private static final float THRESHOLD = 0.5f;
+    private static final int DIM = 192;
+
+    private final Activity activity;
+    private final Callback callback;
+    private final Db db;
+    private final ExecutorService exec = Executors.newSingleThreadExecutor();
+
+    private FaceDetector detector;
+    private Interpreter interpreter;
+    private volatile boolean scanning = false;
+    private volatile boolean stop = false;
+
+    public FaceEngine(Activity activity, Callback callback) {
+        this.activity = activity;
+        this.callback = callback;
+        this.db = new Db(activity);
+    }
+
+    static class Db extends SQLiteOpenHelper {
+        Db(Context c) { super(c, "faces.db", null, 1); }
+        @Override public void onCreate(SQLiteDatabase d) {
+            d.execSQL("CREATE TABLE IF NOT EXISTS people(id INTEGER PRIMARY KEY AUTOINCREMENT, label TEXT, centroid BLOB, n INTEGER DEFAULT 0)");
+            d.execSQL("CREATE TABLE IF NOT EXISTS faces(id INTEGER PRIMARY KEY AUTOINCREMENT, item_key TEXT, person_id INTEGER, emb BLOB, thumb TEXT)");
+            d.execSQL("CREATE TABLE IF NOT EXISTS scans(item_key TEXT PRIMARY KEY, n_faces INTEGER, ts INTEGER)");
+            d.execSQL("CREATE INDEX IF NOT EXISTS ix_faces_person ON faces(person_id)");
+            d.execSQL("CREATE INDEX IF NOT EXISTS ix_faces_item ON faces(item_key)");
+        }
+        @Override public void onUpgrade(SQLiteDatabase d, int a, int b) {}
+    }
+
+    private synchronized FaceDetector detector() {
+        if (detector == null) {
+            FaceDetectorOptions o = new FaceDetectorOptions.Builder()
+                    .setPerformanceMode(FaceDetectorOptions.PERFORMANCE_MODE_FAST)
+                    .setLandmarkMode(FaceDetectorOptions.LANDMARK_MODE_ALL)
+                    .setClassificationMode(FaceDetectorOptions.CLASSIFICATION_MODE_NONE)
+                    .setContourMode(FaceDetectorOptions.CONTOUR_MODE_NONE)
+                    .build();
+            detector = FaceDetection.getClient(o);
+        }
+        return detector;
+    }
+
+    private synchronized Interpreter interpreter() throws Exception {
+        if (interpreter == null) {
+            InputStream in = activity.getAssets().open("ml/mobilefacenet.tflite");
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            byte[] b = new byte[16384]; int n;
+            while ((n = in.read(b)) > 0) out.write(b, 0, n);
+            in.close();
+            ByteBuffer buf = ByteBuffer.allocateDirect(out.size()).order(ByteOrder.nativeOrder());
+            buf.put(out.toByteArray()); buf.rewind();
+            Interpreter.Options opt = new Interpreter.Options();
+            opt.setNumThreads(2);
+            interpreter = new Interpreter(buf, opt);
+        }
+        return interpreter;
+    }
+
+    private static byte[] toBytes(float[] v) {
+        ByteBuffer b = ByteBuffer.allocate(v.length * 4).order(ByteOrder.nativeOrder());
+        for (float x : v) b.putFloat(x);
+        return b.array();
+    }
+    private static float[] toFloats(byte[] b) {
+        ByteBuffer bb = ByteBuffer.wrap(b).order(ByteOrder.nativeOrder());
+        float[] v = new float[b.length / 4];
+        for (int i = 0; i < v.length; i++) v[i] = bb.getFloat();
+        return v;
+    }
+    private static void normalize(float[] v) {
+        double s = 0; for (float x : v) s += x * x;
+        s = Math.sqrt(s); if (s < 1e-9) s = 1;
+        for (int i = 0; i < v.length; i++) v[i] /= (float) s;
+    }
+    private static float dot(float[] a, float[] b) {
+        float s = 0; int n = Math.min(a.length, b.length);
+        for (int i = 0; i < n; i++) s += a[i] * b[i];
+        return s;
+    }
+
+    private float[] embed(Bitmap sq) throws Exception {
+        int[] px = new int[112 * 112];
+        sq.getPixels(px, 0, 112, 0, 0, 112, 112);
+        FloatBuffer in = ByteBuffer.allocateDirect(112 * 112 * 3 * 4)
+                .order(ByteOrder.nativeOrder()).asFloatBuffer();
+        for (int p : px) {
+            in.put((((p >> 16) & 255) - 128) / 128f);
+            in.put((((p >> 8) & 255) - 128) / 128f);
+            in.put(((p & 255) - 128) / 128f);
+        }
+        in.rewind();
+        float[][] out = new float[1][DIM];
+        interpreter().run(in, out);
+        float[] e = out[0];
+        normalize(e);
+        return e;
+    }
+
+    private Bitmap decode(Uri uri, int max) {
+        try {
+            BitmapFactory.Options o = new BitmapFactory.Options();
+            o.inJustDecodeBounds = true;
+            InputStream in = activity.getContentResolver().openInputStream(uri);
+            if (in == null) return null;
+            BitmapFactory.decodeStream(in, null, o); in.close();
+            if (o.outWidth <= 0 || o.outHeight <= 0) return null;
+            int sample = 1;
+            while (Math.max(o.outWidth, o.outHeight) / sample > max * 2) sample *= 2;
+            BitmapFactory.Options o2 = new BitmapFactory.Options();
+            o2.inSampleSize = sample;
+            InputStream in2 = activity.getContentResolver().openInputStream(uri);
+            if (in2 == null) return null;
+            Bitmap b = BitmapFactory.decodeStream(in2, null, o2); in2.close();
+            if (b == null) return null;
+            int deg = 0;
+            try {
+                InputStream ei = activity.getContentResolver().openInputStream(uri);
+                if (ei != null) {
+                    ExifInterface exif = new ExifInterface(ei); ei.close();
+                    int orient = exif.getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL);
+                    if (orient == ExifInterface.ORIENTATION_ROTATE_90) deg = 90;
+                    else if (orient == ExifInterface.ORIENTATION_ROTATE_180) deg = 180;
+                    else if (orient == ExifInterface.ORIENTATION_ROTATE_270) deg = 270;
+                }
+            } catch (Exception ignored) {}
+            if (deg != 0) {
+                Matrix m = new Matrix(); m.postRotate(deg);
+                Bitmap r = Bitmap.createBitmap(b, 0, 0, b.getWidth(), b.getHeight(), m, true);
+                b.recycle(); b = r;
+            }
+            return b;
+        } catch (Exception e) { return null; }
+    }
+
+    private static class Det { float[] emb; Bitmap thumb; }
+
+    private List<Det> detect(Bitmap bmp) throws Exception {
+        List<Det> res = new ArrayList<>();
+        InputImage img = InputImage.fromBitmap(bmp, 0);
+        List<Face> faces = Tasks.await(detector().process(img));
+        for (Face f : faces) {
+            Rect box = f.getBoundingBox();
+            int margin = (int) (box.width() * 0.2f);
+            int l = Math.max(0, box.left - margin);
+            int t = Math.max(0, box.top - margin);
+            int r = Math.min(bmp.getWidth(), box.right + margin);
+            int b = Math.min(bmp.getHeight(), box.bottom + margin);
+            if (r - l < 20 || b - t < 20) continue;
+            Bitmap crop = Bitmap.createBitmap(bmp, l, t, r - l, b - t);
+            FaceLandmark le = f.getLandmark(FaceLandmark.LEFT_EYE);
+            FaceLandmark re = f.getLandmark(FaceLandmark.RIGHT_EYE);
+            if (le != null && re != null) {
+                PointF lp = le.getPosition(), rp = re.getPosition();
+                float angle = (float) Math.toDegrees(Math.atan2(rp.y - lp.y, rp.x - lp.x));
+                if (Math.abs(angle) > 2) {
+                    Matrix m = new Matrix();
+                    m.postRotate(angle, crop.getWidth() / 2f, crop.getHeight() / 2f);
+                    Bitmap rot = Bitmap.createBitmap(crop, 0, 0, crop.getWidth(), crop.getHeight(), m, true);
+                    crop.recycle(); crop = rot;
+                }
+            }
+            Bitmap sq = Bitmap.createScaledBitmap(crop, 112, 112, true);
+            float[] emb = embed(sq);
+            Bitmap thumb = Bitmap.createScaledBitmap(crop, 160, 160, true);
+            if (sq != crop) sq.recycle();
+            crop.recycle();
+            Det d = new Det(); d.emb = emb; d.thumb = thumb;
+            res.add(d);
+        }
+        return res;
+    }
+
+    private int assignPerson(float[] emb) {
+        SQLiteDatabase d = db.getWritableDatabase();
+        int bestId = -1; float bestSim = THRESHOLD;
+        Cursor c = d.rawQuery("SELECT id, centroid FROM people", null);
+        while (c.moveToNext()) {
+            byte[] cb = c.getBlob(1);
+            if (cb == null) continue;
+            float sim = dot(emb, toFloats(cb));
+            if (sim > bestSim) { bestSim = sim; bestId = c.getInt(0); }
+        }
+        c.close();
+        if (bestId < 0) {
+            ContentValues v = new ContentValues();
+            v.put("centroid", toBytes(emb)); v.put("n", 1);
+            bestId = (int) d.insert("people", null, v);
+        } else {
+            Cursor c2 = d.rawQuery("SELECT centroid, n FROM people WHERE id=" + bestId, null);
+            if (c2.moveToFirst()) {
+                float[] cen = toFloats(c2.getBlob(0));
+                int n = c2.getInt(1);
+                float[] nc = new float[DIM];
+                for (int i = 0; i < DIM; i++) nc[i] = cen[i] * n + emb[i];
+                normalize(nc);
+                ContentValues v = new ContentValues();
+                v.put("centroid", toBytes(nc)); v.put("n", n + 1);
+                d.update("people", v, "id=" + bestId, null);
+            }
+            c2.close();
+        }
+        return bestId;
+    }
+
+    private void saveFace(String key, int personId, float[] emb, Bitmap thumb) {
+        SQLiteDatabase d = db.getWritableDatabase();
+        ContentValues v = new ContentValues();
+        v.put("item_key", key); v.put("person_id", personId);
+        v.put("emb", toBytes(emb)); v.put("thumb", "");
+        long fid = d.insert("faces", null, v);
+        try {
+            File dir = new File(activity.getFilesDir(), "faces");
+            dir.mkdirs();
+            File f = new File(dir, fid + ".jpg");
+            FileOutputStream out = new FileOutputStream(f);
+            thumb.compress(Bitmap.CompressFormat.JPEG, 85, out);
+            out.close();
+            ContentValues u = new ContentValues();
+            u.put("thumb", "faces/" + fid + ".jpg");
+            d.update("faces", u, "id=" + fid, null);
+        } catch (Exception ignored) {}
+        thumb.recycle();
+    }
+
+    public void startScan() {
+        if (scanning) return;
+        scanning = true; stop = false;
+        exec.submit(() -> {
+            int since = 0;
+            SQLiteDatabase d = db.getWritableDatabase();
+            try {
+                List<Long> ids = new ArrayList<>();
+                Cursor c = activity.getContentResolver().query(
+                        MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+                        new String[]{MediaStore.Images.Media._ID}, null, null, null);
+                if (c != null) { while (c.moveToNext()) ids.add(c.getLong(0)); c.close(); }
+                for (Long id : ids) {
+                    if (stop) break;
+                    String key = "image_" + id;
+                    Cursor sc = d.rawQuery("SELECT 1 FROM scans WHERE item_key=?", new String[]{key});
+                    boolean done = sc.moveToFirst(); sc.close();
+                    if (done) continue;
+                    int nf = 0;
+                    try {
+                        Uri uri = ContentUris.withAppendedId(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, id);
+                        Bitmap bmp = decode(uri, 1280);
+                        if (bmp != null) {
+                            List<Det> dets = detect(bmp);
+                            bmp.recycle();
+                            for (Det det : dets) {
+                                int pid = assignPerson(det.emb);
+                                saveFace(key, pid, det.emb, det.thumb);
+                                nf++;
+                            }
+                        }
+                    } catch (Exception ignored) {}
+                    ContentValues sv = new ContentValues();
+                    sv.put("item_key", key); sv.put("n_faces", nf);
+                    sv.put("ts", System.currentTimeMillis() / 1000);
+                    d.insertWithOnConflict("scans", null, sv, SQLiteDatabase.CONFLICT_REPLACE);
+                    since++;
+                    if (since >= 15) { since = 0; callback.onPeopleUpdated(); }
+                    try { Thread.sleep(20); } catch (InterruptedException ignored) {}
+                }
+            } catch (Exception ignored) {}
+            callback.onPeopleUpdated();
+            scanning = false;
+        });
+    }
+
+    public void stopScan() { stop = true; }
+
+    private static int count(SQLiteDatabase d, String q) {
+        Cursor c = d.rawQuery(q, null); int n = 0;
+        if (c.moveToFirst()) n = c.getInt(0); c.close(); return n;
+    }
+
+    public String status() {
+        JSONObject o = new JSONObject();
+        try {
+            SQLiteDatabase d = db.getReadableDatabase();
+            int total = 0;
+            Cursor c = activity.getContentResolver().query(
+                    MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+                    new String[]{MediaStore.Images.Media._ID}, null, null, null);
+            if (c != null) { total = c.getCount(); c.close(); }
+            o.put("running", scanning);
+            o.put("total", total);
+            o.put("processed", count(d, "SELECT COUNT(*) FROM scans"));
+            o.put("faces", count(d, "SELECT COUNT(*) FROM faces"));
+            o.put("people", count(d, "SELECT COUNT(*) FROM people"));
+        } catch (Exception ignored) {}
+        return o.toString();
+    }
+
+    public String getPeople() {
+        JSONArray arr = new JSONArray();
+        try {
+            SQLiteDatabase d = db.getReadableDatabase();
+            Cursor c = d.rawQuery("SELECT p.id, p.label, p.n, (SELECT f.id FROM faces f WHERE f.person_id=p.id ORDER BY f.id LIMIT 1) FROM people p ORDER BY p.n DESC", null);
+            while (c.moveToNext()) {
+                JSONObject o = new JSONObject();
+                o.put("id", c.getInt(0));
+                o.put("label", c.isNull(1) ? "" : c.getString(1));
+                o.put("n", c.getInt(2));
+                int fid = c.getInt(3);
+                o.put("cover", fid > 0 ? "https://aperture.local/face/" + fid : "");
+                arr.put(o);
+            }
+            c.close();
+        } catch (Exception ignored) {}
+        return arr.toString();
+    }
+
+    public String getPersonMedia(int personId) {
+        JSONArray arr = new JSONArray();
+        try {
+            SQLiteDatabase d = db.getReadableDatabase();
+            Cursor c = d.rawQuery("SELECT DISTINCT item_key FROM faces WHERE person_id=?", new String[]{String.valueOf(personId)});
+            while (c.moveToNext()) arr.put("phone_" + c.getString(0));
+            c.close();
+        } catch (Exception ignored) {}
+        return arr.toString();
+    }
+
+    public void renamePerson(int id, String label) {
+        try {
+            SQLiteDatabase d = db.getWritableDatabase();
+            ContentValues v = new ContentValues();
+            v.put("label", label == null ? "" : label.trim());
+            d.update("people", v, "id=" + id, null);
+        } catch (Exception ignored) {}
+    }
+
+    public File faceFile(int id) {
+        return new File(activity.getFilesDir(), "faces/" + id + ".jpg");
+    }
+
+    public void shutdown() {
+        stop = true;
+        exec.shutdownNow();
+        try { if (interpreter != null) interpreter.close(); } catch (Exception ignored) {}
+        try { if (detector != null) detector.close(); } catch (Exception ignored) {}
+        try { db.close(); } catch (Exception ignored) {}
+    }
+}

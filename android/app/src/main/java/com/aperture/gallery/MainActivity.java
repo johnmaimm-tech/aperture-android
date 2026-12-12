@@ -44,6 +44,7 @@ import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileOutputStream;
+import java.io.FileInputStream;
 import java.io.BufferedReader;
 import java.io.FileInputStream;
 import java.io.InputStreamReader;
@@ -82,6 +83,7 @@ public class MainActivity extends Activity {
     private List<String> geoNames = null;
     private Map<String, String> geoCountries = null;
     private final Object placesLock = new Object();
+    private FaceEngine faceEngine;
 
     private boolean permissionDialogShown = false;
 
@@ -816,6 +818,17 @@ public class MainActivity extends Activity {
         t.start();
     }
 
+    private void notifyPeople() {
+        if (webView == null) return;
+        runOnUiThread(() -> {
+            if (webView != null) {
+                webView.evaluateJavascript(
+                        "if(window.aperturePeopleReady){window.aperturePeopleReady();}",
+                        null);
+            }
+        });
+    }
+
     private void notifyPlaces() {
         if (webView == null) return;
         runOnUiThread(() -> {
@@ -948,6 +961,24 @@ public class MainActivity extends Activity {
         }
 
         @JavascriptInterface
+        public void startFaceScan() { faceEngine.startScan(); }
+
+        @JavascriptInterface
+        public void stopFaceScan() { faceEngine.stopScan(); }
+
+        @JavascriptInterface
+        public String faceScanStatus() { return faceEngine.status(); }
+
+        @JavascriptInterface
+        public String getPeople() { return faceEngine.getPeople(); }
+
+        @JavascriptInterface
+        public String getPersonMedia(int personId) { return faceEngine.getPersonMedia(personId); }
+
+        @JavascriptInterface
+        public void renamePerson(int id, String label) { faceEngine.renamePerson(id, label); }
+
+        @JavascriptInterface
         public void refresh() {
             cachedMedia = null;
             cachedTrashed = null;
@@ -1026,6 +1057,7 @@ public class MainActivity extends Activity {
         settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
 
         webView.addJavascriptInterface(new MediaBridge(), "ApertureMedia");
+        faceEngine = new FaceEngine(this, () -> notifyPeople());
 
         webView.setWebViewClient(new WebViewClient() {
 
@@ -1040,6 +1072,19 @@ public class MainActivity extends Activity {
                     }
                     if (path != null && path.startsWith("/media/")) {
                         return mediaResponse(path.substring(7), false);
+                    }
+                    if (path != null && path.startsWith("/face/")) {
+                        try {
+                            int fid = Integer.parseInt(path.substring(6));
+                            File f = faceEngine.faceFile(fid);
+                            if (f.exists()) {
+                                return new WebResourceResponse("image/jpeg", null,
+                                        200, "OK", new HashMap<>(),
+                                        new FileInputStream(f));
+                            }
+                        } catch (Exception ignored) {
+                        }
+                        return notFound();
                     }
                     return shellResponse(path);
                 }
@@ -1058,6 +1103,19 @@ public class MainActivity extends Activity {
                     }
                     if (path != null && path.startsWith("/media/")) {
                         return mediaResponse(path.substring(7), false);
+                    }
+                    if (path != null && path.startsWith("/face/")) {
+                        try {
+                            int fid = Integer.parseInt(path.substring(6));
+                            File f = faceEngine.faceFile(fid);
+                            if (f.exists()) {
+                                return new WebResourceResponse("image/jpeg", null,
+                                        200, "OK", new HashMap<>(),
+                                        new FileInputStream(f));
+                            }
+                        } catch (Exception ignored) {
+                        }
+                        return notFound();
                     }
                     return shellResponse(path);
                 }
@@ -1233,6 +1291,7 @@ public class MainActivity extends Activity {
         }
         mainHandler.removeCallbacks(refreshRunnable);
         placesStop = true;
+        if (faceEngine != null) faceEngine.shutdown();
         if (fileCallback != null) {
             fileCallback.onReceiveValue(null);
             fileCallback = null;
