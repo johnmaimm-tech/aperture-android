@@ -549,7 +549,7 @@ public class MainActivity extends Activity {
                     values.put(MediaStore.Downloads.IS_PENDING, 0);
                     getContentResolver().update(dest, values, null, null);
                 } else {
-                    File dir = Environment.getExternalStoragePublicDir(
+                    File dir = Environment.getExternalStoragePublicDirectory(
                             Environment.DIRECTORY_DOWNLOADS);
                     File outFile = new File(dir, name);
                     InputStream in = getContentResolver().openInputStream(uri);
