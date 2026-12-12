@@ -1047,7 +1047,7 @@ function tile(it,n){const v=it.kind==='video',sz=+it.size||0,ex=sz.toLocaleStrin
   Math.max(0,A.retention-Math.floor((Date.now()/1000-it.deleted_at)/86400))+'d</span>');
  return '<div class="cell"><button class="t'+(S.sel.has(it.id)?' on':'')+'" data-id="'+it.id+
   '" data-n="'+n+'" title="'+esc(it.name)+' · '+ex+'" style="animation-delay:'+
-  Math.min(n%48,16)*10+'ms"><img loading="lazy" decoding="async" src="/thumb/'+it.id+
+  Math.min(n%48,16)*10+'ms"><img loading="lazy" decoding="async" src="'+(it.thumb_url||('/thumb/'+it.id))+
   '" alt="'+esc(it.name)+'">'+(v?'<span class="play"><i>'+svg('i-play')+'</i></span>':'')+
   '<span class="pick">'+svg('i-check')+'</span>'+
   (it.favorite&&S.badges?'<span class="fav">'+svg('i-star')+'</span>':'')+
@@ -1070,23 +1070,94 @@ function empty(){
   '</div><b>No matches</b>Nothing named \u201c'+esc(S.q)+'\u201d.</div>';
  return '<div class="empty"><div class="big">'+svg('i-image')+
   '</div><b>Nothing here</b>Open Library and re-index storage.</div>'}
-async function loadMore(){const pageToken=S._pageToken||0;
+
+async function loadMore(){
+ const pageToken=S._pageToken||0;
  if(S.tab==='cloud'||S.busy||S.done||S.tab==='albums'||S.tab==='people')return;
  S.busy=true;
- const p=new URLSearchParams({view:S.view.view,k:S.view.k||'',q:S.q,kind:S.kind,
-  fav:S.fav?'1':'',sort:S.sort,offset:S.off,limit:60});
- let d;try{d=await get('/api/items?'+p)}catch(e){d={items:[]}}
- if(pageToken!==(S._pageToken||0))return;const got=d.items||[];
+
+ // Read phone media through the native Android MediaStore bridge.
+ if(S.tab==='photos'&&window.ApertureMedia){
+  let local=window._apLocalMedia;
+  if(!Array.isArray(local)){
+   try{
+    local=JSON.parse(window.ApertureMedia.getMedia()||'[]');
+    if(!Array.isArray(local))local=[];
+   }catch(e){
+    local=[];
+   }
+   window._apLocalMedia=local;
+  }
+
+  const query=(S.q||'').toLowerCase();
+  const filtered=local.filter(it=>{
+   if(S.kind&&S.kind!=='all'&&it.kind!==S.kind)return false;
+   if(S.fav)return false;
+   if(query&&!String(it.name||'').toLowerCase().includes(query))return false;
+   return true;
+  });
+
+  const start=S.localOff||0;
+  if(start<filtered.length){
+   const batch=filtered.slice(start,start+60);
+   renderGrid(batch,S.items.length);
+   S.items=S.items.concat(batch);
+   S.localOff=start+batch.length;
+   S.busy=false;
+   $('status').innerHTML='<b>'+S.items.length+
+    ' items · On this phone</b><span class="ln"></span>';
+   return;
+  }
+ }
+
+ // Continue loading the existing hosted gallery.
+ const p=new URLSearchParams({
+  view:S.view.view,
+  k:S.view.k||'',
+  q:S.q,
+  kind:S.kind,
+  fav:S.fav?'1':'',
+  sort:S.sort,
+  offset:S.off,
+  limit:60
+ });
+
+ let d;
+ try{
+  d=await get('/api/items?'+p);
+ }catch(e){
+  d={items:[]};
+ }
+
+ if(pageToken!==(S._pageToken||0))return;
+
+ const got=d.items||[];
  $$('#body .sk').forEach(e=>e.remove());
- if(!got.length){S.done=true;S.busy=false;
+
+ if(!got.length){
+  S.done=true;
+  S.busy=false;
   if(!S.items.length)$('body').innerHTML=empty();
-  $('status').innerHTML='<b>'+S.items.length+' items</b><span class="ln"></span>';return}
+  $('status').innerHTML='<b>'+S.items.length+
+   ' items</b><span class="ln"></span>';
+  return;
+ }
+
  renderGrid(got,S.items.length);
- S.items=S.items.concat(got);S.off+=got.length;S.busy=false;
- $('status').innerHTML='<b>'+S.items.length+' items</b><span class="ln"></span>'}
-function resetBody(){S._pageToken=(S._pageToken||0)+1;S.items=[];S.off=0;S.done=false;S.busy=false;S.selMode=false;
+ S.items=S.items.concat(got);
+ S.off+=got.length;
+ S.busy=false;
+ $('status').innerHTML='<b>'+S.items.length+
+  ' items</b><span class="ln"></span>';
+}
+function resetBody(){S._pageToken=(S._pageToken||0)+1;S.items=[];S.off=0;S.localOff=0;S.done=false;S.busy=false;S.selMode=false;
  S.sel.clear();S.picked.clear();selBar();$('body').innerHTML='';$('status').innerHTML=''}
 function resetAll(){resetBody();$('head').innerHTML='';$('finderHost').innerHTML=''}
+window.apertureMediaReady=function(){
+ window._apLocalMedia=null;
+ S.localOff=0;
+ if(S.tab==='photos')reset();
+};
 function reset(){resetAll();$('body').innerHTML=skels(12);loadMore()}
 function paint(){$$('#body .t').forEach(t=>t.classList.toggle('on',S.sel.has(+t.dataset.id)))}
 function toggleSel(id){if(S.sel.has(id))S.sel.delete(id);else S.sel.add(id);
@@ -1273,9 +1344,9 @@ function openLB(n){const it=S.items[n];if(!it)return;
  const st=it.storage_state||it.cloud_state;
  $('lbMeta').textContent=new Date((it.taken_at||0)*1000).toLocaleString()+' · '+
   kb(it.size||0)+(it.app?' · '+it.app:'')+(st==='cloud'?' · Cloud':'');
- const url='/full/'+it.id;
+ const url=it.full_url||('/full/'+it.id),poster=it.thumb_url||('/thumb/'+it.id);
  $('lbStage').innerHTML=it.kind==='video'
-  ?'<video src="'+url+'" poster="/thumb/'+it.id+'" controls playsinline></video>'
+  ?'<video src="'+url+'" poster="'+poster+'" controls playsinline></video>'
   :'<img src="'+url+'" alt="'+esc(it.name)+'">';
  lbApply();$('lb').classList.add('on')}
 function closeLB(){const v=$('lbStage').querySelector('video');if(v)v.pause();
@@ -1283,14 +1354,14 @@ function closeLB(){const v=$('lbStage').querySelector('video');if(v)v.pause();
 $('lbX').onclick=closeLB;
 $('lbPrev').onclick=()=>{if(LB.i>0)openLB(LB.i-1)};
 $('lbNext').onclick=()=>{if(LB.i<S.items.length-1)openLB(LB.i+1)};
-$('lbFav').onclick=async()=>{const it=S.items[LB.i];if(!it)return;
+$('lbFav').onclick=async()=>{const it=S.items[LB.i];if(!it)return;if(it.local)return toast('Phone file favourites are not available yet','warn');
  it.favorite=it.favorite?0:1;await post('/api/fav',{id:it.id,value:it.favorite});openLB(LB.i);
  const t=document.querySelector('.t[data-id="'+it.id+'"] .fav');
  const b=document.querySelector('.t[data-id="'+it.id+'"]');
  if(it.favorite&&!t&&b)b.insertAdjacentHTML('beforeend','<span class="fav">'+svg('i-star')+'</span>');
  if(!it.favorite&&t)t.remove()};
-$('lbInfo').onclick=()=>{const it=S.items[LB.i];if(it)openInfo(it.id)};
-$('lbAct').onclick=async()=>{const it=S.items[LB.i];if(!it)return;
+$('lbInfo').onclick=()=>{const it=S.items[LB.i];if(it){if(it.local)return toast('Phone file details are not available here','');openInfo(it.id)}};
+$('lbAct').onclick=async()=>{const it=S.items[LB.i];if(!it)return;if(it.local)return toast('Phone files are not changed by server actions','warn');
  if(S.tab==='cloud'){
   if(it.storage_state==='both'){await post('/api/cloud/delete-from-phone',{ids:[it.id]});
    toast('Removed from phone')}
@@ -1375,14 +1446,28 @@ async function openMove(ids){A=await get('/api/albums');
  $('mvGo').onclick=async()=>{const r=await post('/api/move',{ids,folder:$('mvSel').value});
   closeSheet();A=await get('/api/albums');toast((r.moved||[]).length+' moved');
   S.sel.clear();S.selMode=false;selBar();reset()}}
-$('body').addEventListener('click',e=>{const t=e.target.closest('.t');if(!t)return;
- const id=+t.dataset.id;
- if(S.selMode){e.preventDefault();toggleSel(id);return}
+$('body').addEventListener('click',e=>{
+ const t=e.target.closest('.t');
+ if(!t)return;
+ const id=String(t.dataset.id||'');
+ const item=S.items.find(x=>String(x.id)===id);
+
+ if(S.selMode){
+  e.preventDefault();
+  if(item&&item.local)
+   return toast('Phone files cannot be included in server actions','warn');
+  toggleSel(+id);
+  return;
+ }
+
  let n=+t.dataset.n;
- if(!S.items[n]||S.items[n].id!==id)n=S.items.findIndex(x=>x.id===id);
- if(n>=0)openLB(n)});
+ if(!S.items[n]||String(S.items[n].id)!==id)
+  n=S.items.findIndex(x=>String(x.id)===id);
+
+ if(n>=0)openLB(n)
+});
 let LP=null,SUP=false;
-$('body').addEventListener('pointerdown',e=>{const t=e.target.closest('.t');if(!t)return;SUP=false;
+$('body').addEventListener('pointerdown',e=>{const t=e.target.closest('.t');if(!t||String(t.dataset.id).startsWith('phone_'))return;SUP=false;
  LP=setTimeout(()=>{LP=null;SUP=true;S.selMode=true;toggleSel(+t.dataset.id);
   if(navigator.vibrate)navigator.vibrate(18)},440)});
 ['pointerup','pointercancel'].forEach(ev=>$('body').addEventListener(ev,()=>{
