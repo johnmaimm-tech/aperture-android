@@ -44,6 +44,12 @@ import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileOutputStream;
+import java.io.BufferedReader;
+import java.io.FileInputStream;
+import java.io.InputStreamReader;
+import java.util.Collections;
+import java.util.Iterator;
+import java.util.zip.GZIPInputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.util.ArrayList;
@@ -66,6 +72,16 @@ public class MainActivity extends Activity {
     private volatile Map<String, Uri> mediaUris = new ConcurrentHashMap<>();
     private volatile String cachedMedia = null;
     private volatile String cachedTrashed = null;
+    private volatile boolean placesScanning = false;
+    private volatile boolean placesStop = false;
+    private volatile boolean placesLoaded = false;
+    private final Map<String, double[]> placesCache = new ConcurrentHashMap<>();
+    private final java.util.Set<String> placesNoGps =
+            Collections.newSetFromMap(new ConcurrentHashMap<String, Boolean>());
+    private List<double[]> geoCities = null;
+    private List<String> geoNames = null;
+    private Map<String, String> geoCountries = null;
+    private final Object placesLock = new Object();
 
     private boolean permissionDialogShown = false;
 
@@ -680,6 +696,202 @@ public class MainActivity extends Activity {
         }).start();
     }
 
+    private void ensurePlacesLoaded() {
+        if (placesLoaded) return;
+        synchronized (placesLock) {
+            if (placesLoaded) return;
+            try {
+                File f = new File(getFilesDir(), "places.json");
+                if (f.exists()) {
+                    BufferedReader r = new BufferedReader(
+                            new InputStreamReader(new FileInputStream(f), "UTF-8"));
+                    StringBuilder sb = new StringBuilder();
+                    String line;
+                    while ((line = r.readLine()) != null) sb.append(line);
+                    r.close();
+                    JSONObject o = new JSONObject(sb.toString());
+                    Iterator<String> it = o.keys();
+                    while (it.hasNext()) {
+                        String k = it.next();
+                        JSONArray a = o.optJSONArray(k);
+                        if (a != null && a.length() == 2) {
+                            placesCache.put(k,
+                                    new double[]{a.getDouble(0), a.getDouble(1)});
+                        } else {
+                            placesNoGps.add(k);
+                        }
+                    }
+                }
+            } catch (Exception ignored) {
+            }
+            placesLoaded = true;
+        }
+    }
+
+    private String placesJson() {
+        ensurePlacesLoaded();
+        JSONObject o = new JSONObject();
+        try {
+            for (Map.Entry<String, double[]> e : placesCache.entrySet()) {
+                o.put(e.getKey(),
+                        new JSONArray().put(e.getValue()[0]).put(e.getValue()[1]));
+            }
+            for (String k : placesNoGps) o.put(k, 0);
+        } catch (Exception ignored) {
+        }
+        return o.toString();
+    }
+
+    private void savePlacesFile() {
+        try {
+            File f = new File(getFilesDir(), "places.json");
+            File tmp = new File(getFilesDir(), "places.json.tmp");
+            FileOutputStream out = new FileOutputStream(tmp);
+            out.write(placesJson().getBytes("UTF-8"));
+            out.close();
+            tmp.renameTo(f);
+        } catch (Exception ignored) {
+        }
+    }
+
+    private double[] gpsOf(String key) throws Exception {
+        Uri uri = resolveUri(key);
+        if (uri == null) return null;
+        Uri u = uri;
+        if (Build.VERSION.SDK_INT >= 29) {
+            try { u = MediaStore.setRequireOriginal(uri); } catch (Exception ignored) {}
+        }
+        InputStream in = null;
+        try {
+            try { in = getContentResolver().openInputStream(u); } catch (Exception e) { in = null; }
+            if (in == null) in = getContentResolver().openInputStream(uri);
+            if (in == null) return null;
+            ExifInterface exif = new ExifInterface(in);
+            float[] ll = new float[2];
+            if (exif.getLatLong(ll)) return new double[]{ll[0], ll[1]};
+            return null;
+        } finally {
+            if (in != null) try { in.close(); } catch (Exception ignored) {}
+        }
+    }
+
+    private void startPlacesScan() {
+        if (placesScanning) return;
+        placesScanning = true;
+        placesStop = false;
+        ensurePlacesLoaded();
+        Thread t = new Thread(() -> {
+            int sinceSave = 0;
+            try {
+                JSONArray media = new JSONArray(scanMedia());
+                for (int i = 0; i < media.length(); i++) {
+                    if (placesStop) break;
+                    JSONObject it = media.optJSONObject(i);
+                    if (it == null) continue;
+                    String id = it.optString("id", "");
+                    if (!id.startsWith("phone_")) continue;
+                    String key = id.substring(6);
+                    if (placesCache.containsKey(key) || placesNoGps.contains(key)) continue;
+                    try {
+                        double[] ll = gpsOf(key);
+                        if (ll != null) placesCache.put(key, ll);
+                        else placesNoGps.add(key);
+                    } catch (Exception ignored) {
+                    }
+                    sinceSave++;
+                    if (sinceSave >= 40) {
+                        sinceSave = 0;
+                        savePlacesFile();
+                        notifyPlaces();
+                    }
+                    try { Thread.sleep(10); } catch (InterruptedException ignored) {}
+                }
+            } catch (Exception ignored) {
+            }
+            savePlacesFile();
+            notifyPlaces();
+            placesScanning = false;
+        });
+        t.setPriority(Thread.MIN_PRIORITY);
+        t.start();
+    }
+
+    private void notifyPlaces() {
+        if (webView == null) return;
+        runOnUiThread(() -> {
+            if (webView != null) {
+                webView.evaluateJavascript(
+                        "if(window.aperturePlacesReady){window.aperturePlacesReady();}",
+                        null);
+            }
+        });
+    }
+
+    private void ensureGeo() {
+        if (geoCities != null) return;
+        synchronized (placesLock) {
+            if (geoCities != null) return;
+            List<double[]> cities = new ArrayList<>();
+            List<String> names = new ArrayList<>();
+            try {
+                InputStream in = getAssets().open("geo/cities15000.txt.gz");
+                BufferedReader r = new BufferedReader(
+                        new InputStreamReader(new GZIPInputStream(in), "UTF-8"));
+                String line;
+                while ((line = r.readLine()) != null) {
+                    String[] f = line.split("\t");
+                    if (f.length < 15) continue;
+                    try {
+                        double lat = Double.parseDouble(f[4]);
+                        double lon = Double.parseDouble(f[5]);
+                        cities.add(new double[]{lat, lon});
+                        names.add(f[1] + "\t" + f[8]);
+                    } catch (Exception ignored) {
+                    }
+                }
+                r.close();
+            } catch (Exception ignored) {
+            }
+            geoCities = cities;
+            geoNames = names;
+            Map<String, String> cm = new HashMap<>();
+            try {
+                InputStream in = getAssets().open("geo/countries.txt");
+                BufferedReader r = new BufferedReader(
+                        new InputStreamReader(in, "UTF-8"));
+                String line;
+                while ((line = r.readLine()) != null) {
+                    if (line.startsWith("#") || line.trim().isEmpty()) continue;
+                    String[] f = line.split("\t");
+                    if (f.length >= 5) cm.put(f[0].trim(), f[4].trim());
+                }
+                r.close();
+            } catch (Exception ignored) {
+            }
+            geoCountries = cm;
+        }
+    }
+
+    private String nearestPlaceName(double lat, double lon) {
+        ensureGeo();
+        if (geoCities == null || geoCities.isEmpty()) return "";
+        int best = -1;
+        double bestD = Double.MAX_VALUE;
+        double cos = Math.cos(Math.toRadians(lat));
+        for (int i = 0; i < geoCities.size(); i++) {
+            double[] c = geoCities.get(i);
+            double dx = (c[1] - lon) * cos;
+            double dy = c[0] - lat;
+            double d = dx * dx + dy * dy;
+            if (d < bestD) { bestD = d; best = i; }
+        }
+        if (best < 0 || bestD > 0.09) return "";
+        String[] parts = geoNames.get(best).split("\t");
+        String country = geoCountries != null && geoCountries.containsKey(parts[1])
+                ? geoCountries.get(parts[1]) : parts[1];
+        return parts[0] + ", " + country;
+    }
+
     private class MediaBridge {
 
         @JavascriptInterface
@@ -718,6 +930,21 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public void saveCopy(String key) {
             saveLocalCopy(key);
+        }
+
+        @JavascriptInterface
+        public String getPlaces() {
+            try { return placesJson(); } catch (Exception e) { return "{}"; }
+        }
+
+        @JavascriptInterface
+        public void scanPlaces() {
+            startPlacesScan();
+        }
+
+        @JavascriptInterface
+        public String placeName(double lat, double lon) {
+            try { return nearestPlaceName(lat, lon); } catch (Exception e) { return ""; }
         }
 
         @JavascriptInterface
@@ -1005,6 +1232,7 @@ public class MainActivity extends Activity {
             getContentResolver().unregisterContentObserver(mediaObserver);
         }
         mainHandler.removeCallbacks(refreshRunnable);
+        placesStop = true;
         if (fileCallback != null) {
             fileCallback.onReceiveValue(null);
             fileCallback = null;
