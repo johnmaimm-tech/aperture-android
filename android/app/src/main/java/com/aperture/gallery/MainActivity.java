@@ -2,6 +2,8 @@ package com.aperture.gallery;
 
 import android.app.Activity;
 import android.app.DownloadManager;
+import android.app.PendingIntent;
+import android.app.RecoverableSecurityException;
 import android.content.ContentUris;
 import android.content.ContentValues;
 import android.content.Context;
@@ -45,6 +47,7 @@ import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.util.ArrayList;
+import java.util.List;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -56,11 +59,13 @@ public class MainActivity extends Activity {
 
     private static final int FILE_REQUEST = 1001;
     private static final int MEDIA_PERMISSION_REQUEST = 2001;
+    private static final int TRASH_REQUEST = 3001;
 
     private static final String HOME_URL = "https://aperture.local/";
 
     private volatile Map<String, Uri> mediaUris = new ConcurrentHashMap<>();
     private volatile String cachedMedia = null;
+    private volatile String cachedTrashed = null;
 
     private boolean permissionDialogShown = false;
 
@@ -68,6 +73,7 @@ public class MainActivity extends Activity {
     private ContentObserver mediaObserver;
     private final Runnable refreshRunnable = () -> {
         cachedMedia = null;
+        cachedTrashed = null;
         notifyGallery();
     };
 
@@ -164,11 +170,11 @@ public class MainActivity extends Activity {
 
         if (canReadImages()) {
             scanCollection(MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
-                    false, result, newUris);
+                    false, result, newUris, null);
         }
         if (canReadVideos()) {
             scanCollection(MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
-                    true, result, newUris);
+                    true, result, newUris, null);
         }
 
         mediaUris = newUris;
@@ -180,7 +186,8 @@ public class MainActivity extends Activity {
             Uri collection,
             boolean video,
             JSONArray output,
-            Map<String, Uri> uris
+            Map<String, Uri> uris,
+            Bundle queryArgs
     ) {
         ArrayList<String> cols = new ArrayList<>();
         cols.add(MediaStore.MediaColumns._ID);
@@ -203,15 +210,26 @@ public class MainActivity extends Activity {
             cols.add(MediaStore.MediaColumns.DATA);
         }
         if (video) cols.add(MediaStore.Video.Media.DURATION);
+        if (queryArgs != null && Build.VERSION.SDK_INT >= 30) {
+            cols.add(MediaStore.MediaColumns.DATE_EXPIRES);
+        }
 
         Cursor cursor = null;
         try {
-            cursor = getContentResolver().query(
-                    collection,
-                    cols.toArray(new String[0]),
-                    null,
-                    null,
-                    MediaStore.MediaColumns.DATE_ADDED + " DESC");
+            if (queryArgs != null && Build.VERSION.SDK_INT >= 26) {
+                cursor = getContentResolver().query(
+                        collection,
+                        cols.toArray(new String[0]),
+                        queryArgs,
+                        null);
+            } else {
+                cursor = getContentResolver().query(
+                        collection,
+                        cols.toArray(new String[0]),
+                        null,
+                        null,
+                        MediaStore.MediaColumns.DATE_ADDED + " DESC");
+            }
 
             if (cursor == null) return;
 
@@ -235,6 +253,7 @@ public class MainActivity extends Activity {
                     : MediaStore.MediaColumns.DATA);
             int durCol = video
                     ? cursor.getColumnIndex(MediaStore.Video.Media.DURATION) : -1;
+            int expCol = cursor.getColumnIndex(MediaStore.MediaColumns.DATE_EXPIRES);
 
             while (cursor.moveToNext()) {
                 try {
@@ -281,6 +300,13 @@ public class MainActivity extends Activity {
                     item.put("size", size);
                     item.put("taken_at", timestamp);
                     item.put("modified", modified);
+                    long expires = expCol >= 0 && !cursor.isNull(expCol)
+                            ? cursor.getLong(expCol) : 0;
+                    if (queryArgs != null) {
+                        item.put("trashed", true);
+                        item.put("deleted_at",
+                                expires > 0 ? expires - 30L * 86400 : 0);
+                    }
                     item.put("duration", duration);
                     item.put("width", width);
                     item.put("height", height);
@@ -568,6 +594,92 @@ public class MainActivity extends Activity {
         }).start();
     }
 
+    private synchronized String scanTrashed() {
+        if (cachedTrashed != null) return cachedTrashed;
+        JSONArray result = new JSONArray();
+        if (Build.VERSION.SDK_INT >= 30
+                && (canReadImages() || canReadVideos())) {
+            Bundle args = new Bundle();
+            args.putInt(MediaStore.QUERY_ARG_MATCH_TRASHED,
+                    MediaStore.MATCH_ONLY);
+            Map<String, Uri> newUris =
+                    new ConcurrentHashMap<>(mediaUris);
+            if (canReadImages()) {
+                scanCollection(
+                        MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+                        false, result, newUris, args);
+            }
+            if (canReadVideos()) {
+                scanCollection(
+                        MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
+                        true, result, newUris, args);
+            }
+            mediaUris = newUris;
+        }
+        cachedTrashed = result.toString();
+        return cachedTrashed;
+    }
+
+    private void requestTrash(final List<Uri> uris, final boolean trash) {
+        if (uris.isEmpty()) return;
+        if (Build.VERSION.SDK_INT < 30) {
+            toast("Trash requires Android 11 or newer");
+            return;
+        }
+        try {
+            PendingIntent pi = MediaStore.createTrashRequest(
+                    getContentResolver(), uris, trash);
+            startIntentSenderForResult(pi.getIntentSender(),
+                    TRASH_REQUEST, null, 0, 0, 0);
+        } catch (Exception e) {
+            toast("Could not open system dialog");
+        }
+    }
+
+    private void requestDelete(final List<Uri> uris) {
+        if (uris.isEmpty()) return;
+        if (Build.VERSION.SDK_INT >= 30) {
+            try {
+                PendingIntent pi = MediaStore.createDeleteRequest(
+                        getContentResolver(), uris);
+                startIntentSenderForResult(pi.getIntentSender(),
+                        TRASH_REQUEST, null, 0, 0, 0);
+            } catch (Exception e) {
+                toast("Could not open system dialog");
+            }
+            return;
+        }
+        new Thread(() -> {
+            int ok = 0;
+            for (Uri u : uris) {
+                try {
+                    ok += getContentResolver().delete(u, null, null);
+                } catch (SecurityException se) {
+                    if (Build.VERSION.SDK_INT >= 29
+                            && se instanceof RecoverableSecurityException) {
+                        final RecoverableSecurityException rse =
+                                (RecoverableSecurityException) se;
+                        runOnUiThread(() -> {
+                            try {
+                                startIntentSenderForResult(
+                                        rse.getUserAction().getActionIntent()
+                                                .getIntentSender(),
+                                        TRASH_REQUEST, null, 0, 0, 0);
+                            } catch (Exception ignored) {
+                            }
+                        });
+                        return;
+                    }
+                } catch (Exception ignored) {
+                }
+            }
+            cachedMedia = null;
+            cachedTrashed = null;
+            notifyGallery();
+            toast(ok > 0 ? "Deleted" : "Could not delete");
+        }).start();
+    }
+
     private class MediaBridge {
 
         @JavascriptInterface
@@ -611,7 +723,47 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public void refresh() {
             cachedMedia = null;
+            cachedTrashed = null;
             notifyGallery();
+        }
+
+        @JavascriptInterface
+        public String getTrashedMedia() {
+            try {
+                return scanTrashed();
+            } catch (Exception e) {
+                return "[]";
+            }
+        }
+
+        @JavascriptInterface
+        public void trashMedia(String keysJson, boolean trash) {
+            try {
+                JSONArray arr = new JSONArray(keysJson);
+                final List<Uri> uris = new ArrayList<>();
+                for (int i = 0; i < arr.length(); i++) {
+                    Uri u = resolveUri(arr.getString(i));
+                    if (u != null) uris.add(u);
+                }
+                runOnUiThread(() -> requestTrash(uris, trash));
+            } catch (Exception e) {
+                toast("Could not update trash");
+            }
+        }
+
+        @JavascriptInterface
+        public void deleteMedia(String keysJson) {
+            try {
+                JSONArray arr = new JSONArray(keysJson);
+                final List<Uri> uris = new ArrayList<>();
+                for (int i = 0; i < arr.length(); i++) {
+                    Uri u = resolveUri(arr.getString(i));
+                    if (u != null) uris.add(u);
+                }
+                runOnUiThread(() -> requestDelete(uris));
+            } catch (Exception e) {
+                toast("Could not delete");
+            }
         }
     }
 
@@ -802,6 +954,14 @@ public class MainActivity extends Activity {
     protected void onActivityResult(
             int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == TRASH_REQUEST) {
+            if (resultCode == Activity.RESULT_OK) {
+                cachedMedia = null;
+                cachedTrashed = null;
+                notifyGallery();
+            }
+            return;
+        }
         if (requestCode == FILE_REQUEST && fileCallback != null) {
             Uri[] results = null;
             if (resultCode == Activity.RESULT_OK && data != null) {

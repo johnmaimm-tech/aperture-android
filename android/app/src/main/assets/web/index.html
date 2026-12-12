@@ -1078,6 +1078,8 @@ function empty(){
   '</div><b>Trash is empty</b>Deleted items stay here '+(A?A.retention:30)+' days.</div>';
  if(S.q)return '<div class="empty"><div class="big">'+svg('i-search')+
   '</div><b>No matches</b>Nothing named \u201c'+esc(S.q)+'\u201d.</div>';
+ if(window.ApertureMedia)return '<div class="empty"><div class="big">'+svg('i-image')+
+  '</div><b>No photos yet</b>Photos and videos you add will appear here automatically.</div>';
  return '<div class="empty"><div class="big">'+svg('i-image')+
   '</div><b>Nothing here</b>Open Library and re-index storage.</div>'}
 
@@ -1142,6 +1144,42 @@ async function loadMore(){
     ' items · On this phone</b><span class="ln"></span>';
    return;
   }
+  S.done=true;S.busy=false;
+  if(!S.items.length)$('body').innerHTML=empty();
+  $('status').innerHTML='<b>'+S.items.length+
+   ' items · On this phone</b><span class="ln"></span>';
+  return;
+ }
+
+ if(S.tab==='trash'&&window.ApertureMedia){
+  let T=window._apTrashedMedia;
+  if(!Array.isArray(T)){
+   try{T=JSON.parse(window.ApertureMedia.getTrashedMedia()||'[]')}catch(e){T=[]}
+   if(!Array.isArray(T))T=[];
+   window._apTrashedMedia=T;
+  }
+  const query=(S.q||'').toLowerCase();
+  const filtered=T.filter(it=>{
+   if(S.kind&&S.kind!=='all'&&it.kind!==S.kind)return false;
+   if(query&&!String(it.name||'').toLowerCase().includes(query))return false;
+   return true;
+  });
+  const start=S.localOff||0;
+  if(start<filtered.length){
+   const batch=filtered.slice(start,start+60);
+   renderGrid(batch,S.items.length);
+   S.items=S.items.concat(batch);
+   S.localOff=start+batch.length;
+   S.busy=false;
+   $('status').innerHTML='<b>'+S.items.length+
+    ' items · Trash</b><span class="ln"></span>';
+   return;
+  }
+  S.done=true;S.busy=false;
+  if(!S.items.length)$('body').innerHTML=empty();
+  $('status').innerHTML='<b>'+S.items.length+
+   ' items · Trash</b><span class="ln"></span>';
+  return;
  }
 
  // Continue loading the existing hosted gallery.
@@ -1189,7 +1227,9 @@ function resetBody(){S._pageToken=(S._pageToken||0)+1;S.items=[];S.off=0;S.local
 function resetAll(){resetBody();$('head').innerHTML='';$('finderHost').innerHTML=''}
 window.apertureMediaReady=function(){
  window._apLocalMedia=null;
+ window._apTrashedMedia=null;
  S.localOff=0;
+ if(S.tab==='trash'&&window.ApertureMedia){trashTab();return}
  if(S.tab==='photos')reset();
 };
 function reset(){resetAll();$('body').innerHTML=skels(12);loadMore()}
@@ -1221,6 +1261,7 @@ function selBar(){
   acts+=action('restore','Restore','i-restore');
   acts+=action('forever','Delete forever','i-trash','dg');
  }else if(window.ApertureMedia&&S.tab==='photos'){
+  acts+=action('trash','Move to Trash','i-trash','dg');
   acts+=action('fav','Favourite','i-star');
   acts+=action('dl','Save a copy','i-dl');
  }else{
@@ -1255,6 +1296,13 @@ function doAct(a){const ids=[...S.sel];
  if(a==='cloudmove')return cloudMoveSelected(ids);
  if(a==='share')return shareSelectedFiles(ids)}
 async function trashSel(ids){
+ if(window.ApertureMedia&&ids.every(id=>String(id).indexOf('phone_')===0)){
+  if(!confirm('Move '+ids.length+' to Trash? Restorable for 30 days.'))return;
+  const keys=ids.map(id=>String(id).replace(/^phone_/,''));
+  try{window.ApertureMedia.trashMedia(JSON.stringify(keys),true)}catch(e){toast('Could not trash','bad')}
+  S.sel.clear();S.selMode=false;paint();selBar();
+  return;
+ }
  ids=[...new Set((ids||[]).map(Number))];
  if(!ids.length)return;
  const wa=S.items.filter(i=>ids.includes(+i.id)&&i.app==='WhatsApp').length;
@@ -1339,13 +1387,27 @@ async function trashSel(ids){
   toast(e.message,'bad');
  }
 }
-async function restoreSel(ids){prog.start(ids.length,'Restoring');
+async function restoreSel(ids){
+ if(window.ApertureMedia&&ids.every(id=>String(id).indexOf('phone_')===0)){
+  const keys=ids.map(id=>String(id).replace(/^phone_/,''));
+  try{window.ApertureMedia.trashMedia(JSON.stringify(keys),false)}catch(e){toast('Could not restore','bad')}
+  S.sel.clear();S.selMode=false;selBar();
+  return;
+ }
+ prog.start(ids.length,'Restoring');
  ids.forEach(id=>prog.item(String(id)));
  try{await post('/api/restore',{ids});A=await get('/api/albums');
   ids.forEach(()=>prog.ok());prog.done('Restored '+ids.length);
   S.sel.clear();S.selMode=false;selBar();reset()
  }catch(e){prog.done('Restore failed');toast(e.message,'bad')}}
 async function foreverSel(ids){
+ if(window.ApertureMedia&&ids.every(id=>String(id).indexOf('phone_')===0)){
+  if(!confirm('Permanently delete '+ids.length+' item(s)? This cannot be undone.'))return;
+  const keys=ids.map(id=>String(id).replace(/^phone_/,''));
+  try{window.ApertureMedia.deleteMedia(JSON.stringify(keys))}catch(e){toast('Could not delete','bad')}
+  S.sel.clear();S.selMode=false;selBar();
+  return;
+ }
  if(!confirm('Permanently delete '+ids.length+' file(s)? Cannot be undone.'))return;
  prog.start(ids.length,'Deleting');
  try{const r=await post('/api/forever',{ids});A=await get('/api/albums');
@@ -1426,7 +1488,7 @@ $('lbFav').onclick=async()=>{const it=S.items[LB.i];if(!it)return;
  if(it.favorite&&!t&&b)b.insertAdjacentHTML('beforeend','<span class="fav">'+svg('i-star')+'</span>');
  if(!it.favorite&&t)t.remove()};
 $('lbInfo').onclick=()=>{const it=S.items[LB.i];if(it){openInfo(it.id)}};
-$('lbAct').onclick=async()=>{const it=S.items[LB.i];if(!it)return;if(it.local)return toast('Phone trash arrives in the next update','warn');
+$('lbAct').onclick=async()=>{const it=S.items[LB.i];if(!it)return;if(it.local){if(S.tab==='trash'){closeLB();return restoreSel([it.id])}closeLB();return trashSel([it.id])}
  if(S.tab==='cloud'){
   if(it.storage_state==='both'){await post('/api/cloud/delete-from-phone',{ids:[it.id]});
    toast('Removed from phone')}
@@ -1823,7 +1885,25 @@ async function albumBack(){
   BACK=albumBack;
  }
 }
-async function trashTab(){A=await get('/api/albums').catch(()=>A);
+async function localTrashTab(){
+ let T=window._apTrashedMedia;
+ if(!Array.isArray(T)){
+  try{T=JSON.parse(window.ApertureMedia.getTrashedMedia()||'[]')}catch(e){T=[]}
+  if(!Array.isArray(T))T=[];
+  window._apTrashedMedia=T;
+ }
+ const bytes=T.reduce((s,it)=>s+(it.size||0),0);
+ resetBody();reset();
+ $('head').innerHTML='<div class="banner"><span>'+svg('i-trash')+'</span><div style="flex:1">'+
+  '<b>Kept 30 days.</b><br>'+T.length+' items · '+kb(bytes)+
+  ' in system trash.</div>'+
+  (T.length?'<button class="chipbtn" id="emptyTrash">Empty</button>':'')+'</div>';
+ const e=$('emptyTrash');
+ if(e)e.onclick=()=>{if(!confirm('Permanently delete everything in trash?'))return;
+  const keys=T.map(it=>String(it.id).replace(/^phone_/,''));
+  try{window.ApertureMedia.deleteMedia(JSON.stringify(keys))}catch(err){toast('Could not empty trash','bad')}};
+}
+async function trashTab(){if(window.ApertureMedia)return localTrashTab();A=await get('/api/albums').catch(()=>A);
  if(!A){$('head').innerHTML='';$('body').innerHTML='<div class="empty"><div class="big">'+svg('i-trash')+
   '</div><b>Trash unavailable offline</b>Phone trash arrives in the next update.</div>';return}
  $('head').innerHTML='<div class="banner"><span>'+svg('i-trash')+'</span><div style="flex:1">'+
