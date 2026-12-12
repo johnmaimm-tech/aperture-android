@@ -1,0 +1,11 @@
+.env
+.env.*
+*.key
+*.pem
+__pycache__/
+*.py[cod]
+data/
+*.db
+*.sqlite
+*.sqlite3
+.DS_Store
