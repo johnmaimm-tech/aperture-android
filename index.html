@@ -957,6 +957,9 @@ nav button.on{
 </div>
 <script>
 'use strict';
+const API_BASE=window.ApertureMedia?'https://aperture-szlu.onrender.com':'';
+if(API_BASE){const _af=window.fetch.bind(window);
+ window.fetch=(u,o)=>_af(typeof u==='string'&&u.charAt(0)==='/'?API_BASE+u:u,o);}
 const $=i=>document.getElementById(i);
 const $$=(s,r)=>(r||document).querySelectorAll(s);
 const esc=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -1047,7 +1050,7 @@ function tile(it,n){const v=it.kind==='video',sz=+it.size||0,ex=sz.toLocaleStrin
   Math.max(0,A.retention-Math.floor((Date.now()/1000-it.deleted_at)/86400))+'d</span>');
  return '<div class="cell"><button class="t'+(S.sel.has(it.id)?' on':'')+'" data-id="'+it.id+
   '" data-n="'+n+'" title="'+esc(it.name)+' · '+ex+'" style="animation-delay:'+
-  Math.min(n%48,16)*10+'ms"><img loading="lazy" decoding="async" src="'+(it.thumb_url||('/thumb/'+it.id))+
+  Math.min(n%48,16)*10+'ms"><img loading="lazy" decoding="async" src="'+(it.thumb_url||(API_BASE+'/thumb/'+it.id))+
   '" alt="'+esc(it.name)+'">'+(v?'<span class="play"><i>'+svg('i-play')+'</i></span>':'')+
   '<span class="pick">'+svg('i-check')+'</span>'+
   (it.favorite&&S.badges?'<span class="fav">'+svg('i-star')+'</span>':'')+
@@ -1078,6 +1081,14 @@ async function loadMore(){
 
  // Read phone media through the native Android MediaStore bridge.
  if(S.tab==='photos'&&window.ApertureMedia){
+  if(window.ApertureMedia.hasPermission&&!window.ApertureMedia.hasPermission()){
+   S.busy=false;S.done=true;$('body').innerHTML='';
+   $('head').innerHTML='<div class="empty"><div class="big">'+svg('i-image')+
+    '</div><b>Allow access to your photos</b><p>Aperture needs permission to show the photos and videos on this phone. Everything stays on your device.</p>'+
+    '<button class="chipbtn" id="permBtn">Allow access</button></div>';
+   const pb=$('permBtn');if(pb)pb.onclick=()=>window.ApertureMedia.requestPermission();
+   $('status').innerHTML='';return;
+  }
   let local=window._apLocalMedia;
   if(!Array.isArray(local)){
    try{
@@ -1087,6 +1098,12 @@ async function loadMore(){
     local=[];
    }
    window._apLocalMedia=local;
+   if(window.ApertureMedia.isPartialAccess&&window.ApertureMedia.isPartialAccess()){
+    $('head').innerHTML='<div class="banner">'+svg('i-alert')+
+     '<div style="flex:1"><b>Selected photos only.</b> Android is showing just the photos you picked.</div>'+
+     '<button class="chipbtn" id="permMore">Select more</button></div>';
+    const pm=$('permMore');if(pm)pm.onclick=()=>window.ApertureMedia.requestPermission();
+   }
   }
 
   const query=(S.q||'').toLowerCase();
@@ -1344,7 +1361,7 @@ function openLB(n){const it=S.items[n];if(!it)return;
  const st=it.storage_state||it.cloud_state;
  $('lbMeta').textContent=new Date((it.taken_at||0)*1000).toLocaleString()+' · '+
   kb(it.size||0)+(it.app?' · '+it.app:'')+(st==='cloud'?' · Cloud':'');
- const url=it.full_url||('/full/'+it.id),poster=it.thumb_url||('/thumb/'+it.id);
+ const url=it.full_url||(API_BASE+'/full/'+it.id),poster=it.thumb_url||(API_BASE+'/thumb/'+it.id);
  $('lbStage').innerHTML=it.kind==='video'
   ?'<video src="'+url+'" poster="'+poster+'" controls playsinline></video>'
   :'<img src="'+url+'" alt="'+esc(it.name)+'">';
@@ -1398,7 +1415,36 @@ function sheet(h){$('sheet').innerHTML=h;$('sheet').classList.add('on');
  $('scrim').classList.add('on')}
 function closeSheet(){$('sheet').classList.remove('on');$('scrim').classList.remove('on')}
 $('scrim').onclick=closeSheet;
+function openLocalInfo(id){
+ const key=String(id).replace(/^phone_/,'');
+ const list=Array.isArray(window._apLocalMedia)?window._apLocalMedia:[];
+ const it=list.find(x=>String(x.id)===String(id))||{};
+ let ex={};
+ try{ex=JSON.parse(window.ApertureMedia.getExif(key)||'{}')}catch(e){ex={}}
+ const dt=it.taken_at?new Date(it.taken_at*1000).toLocaleString():'-';
+ const mod=it.modified?new Date(it.modified*1000).toLocaleString():'-';
+ const dim=(it.width&&it.height)?(it.width+' × '+it.height):'-';
+ const gps=(typeof ex.lat==='number'&&typeof ex.lon==='number')?
+  (ex.lat.toFixed(6)+', '+ex.lon.toFixed(6)):'-';
+ const cam=[ex.make,ex.model].filter(Boolean).join(' ')||'-';
+ const rows=[['File name',it.name||'-'],
+  ['Type',(it.mime||it.kind||'-')+(it.duration?' · '+dur(it.duration):'')],
+  ['Size',kb(it.size||0)],['Date taken',dt],['Date modified',mod],
+  ['Dimensions',dim],['Album',it.bucket||'-'],['Folder',it.relpath||'-'],
+  ['GPS',gps],['Camera',cam],
+  ['Exposure',ex.exposure?ex.exposure+' s':'-'],
+  ['Aperture',ex.fnumber?'f/'+ex.fnumber:'-'],
+  ['ISO',ex.iso||'-'],['Focal length',ex.focal?ex.focal+' mm':'-']];
+ sheet('<h3>'+esc(it.name||'Photo')+'</h3><div class="sub">'+
+  esc(it.relpath||it.bucket||'On this phone')+'</div><div class="kv">'+
+  rows.map(r=>'<span>'+esc(r[0])+'</span><b>'+esc(r[1])+'</b>').join('')+
+  '</div><div class="sheetbtns"><button class="p" id="liCopy">'+svg('i-dl')+
+  'Save a copy</button><button id="liX">Close</button></div>');
+ const cp=$('liCopy');if(cp)cp.onclick=()=>{try{window.ApertureMedia.saveCopy(key)}catch(e){toast('Could not save','bad')}};
+ const xx=$('liX');if(xx)xx.onclick=closeSheet;
+}
 async function openInfo(id){
+ if(window.ApertureMedia&&String(id).indexOf('phone_')===0)return openLocalInfo(id);
  const d=await get('/api/info/'+id).catch(()=>null);
  if(!d||d.ok===false)return toast('Could not load info','bad');
  sheet('<h3>'+esc(d.name)+'</h3><div class="sub">'+esc(d.parent||'')+'</div>'+
@@ -1410,7 +1456,7 @@ async function openInfo(id){
   '<button class="p" id="iFav">'+svg('i-star')+(d.favorite?'Unfavourite':'Favourite')+'</button>'+
   '<button id="iRen">'+svg('i-edit')+'Rename</button>'+
   '<button id="iMov">'+svg('i-move')+'Move</button>'+
-  '<a href="/full/'+d.id+'" download="'+esc(d.name)+'">'+svg('i-dl')+'Copy</a>'+
+  '<a href="'+API_BASE+'/full/'+d.id+'" download="'+esc(d.name)+'">'+svg('i-dl')+'Copy</a>'+
   (d.cloud_state==='cloud'?'<button class="p" id="iDl">'+svg('i-dl')+'Download</button>'
    :'<button id="iUp">'+svg('i-ul')+'Upload</button>')+
   (d.deleted_at?'<button class="p" id="iRes">'+svg('i-restore')+'Restore</button>'
@@ -1510,7 +1556,9 @@ function go(tab,arg){resetAll();S.tab=tab;
  else if(tab==='cloud'){setTitle('Cloud','Stored on Internet Archive');cloudTab()}
  else if(tab==='albums'){setTitle('Albums','Grouped by app');albumsTab()}
  else{setTitle('People','Grouped on this phone');peopleTab()}}
-async function albumsTab(){A=await get('/api/albums');
+async function albumsTab(){A=await get('/api/albums').catch(()=>A);
+ if(!A){$('finderHost').innerHTML='<div class="empty"><div class="big">'+svg('i-folder')+
+  '</div><b>Albums unavailable offline</b>Local folder albums arrive in the next update.</div>';return}
  const views=JSON.parse(localStorage.getItem('aperture.views')||'[]');
  let h='';
  if(views.length){h+='<div class="h"><b>Saved views</b><span class="ln"></span>'+
@@ -1661,7 +1709,9 @@ async function albumBack(){
   BACK=albumBack;
  }
 }
-async function trashTab(){A=await get('/api/albums');
+async function trashTab(){A=await get('/api/albums').catch(()=>A);
+ if(!A){$('head').innerHTML='';$('body').innerHTML='<div class="empty"><div class="big">'+svg('i-trash')+
+  '</div><b>Trash unavailable offline</b>Phone trash arrives in the next update.</div>';return}
  $('head').innerHTML='<div class="banner"><span>'+svg('i-trash')+'</span><div style="flex:1">'+
   '<b>Kept '+A.retention+' days.</b><br>'+A.trash+' items · '+kb(A.trashbytes)+
   ' in a hidden .trash folder.</div>'+
@@ -2005,8 +2055,8 @@ async function peopleTab(){
    PAIRS.forEach(r=>{const a=PEOPLE.find(p=>p.id===r.p1),b=PEOPLE.find(p=>p.id===r.p2);
     if(!a||!b)return;
     h+='<button class="pair" data-a="'+a.id+'" data-b="'+b.id+'">'+
-     (a.fid?'<img src="/face/'+a.fid+'" alt="">':'')+
-     (b.fid?'<img src="/face/'+b.fid+'" alt="">':'')+
+     (a.fid?'<img src="'+API_BASE+'/face/'+a.fid+'" alt="">':'')+
+     (b.fid?'<img src="'+API_BASE+'/face/'+b.fid+'" alt="">':'')+
      '<span class="nm">'+esc(pname(a))+' + '+esc(pname(b))+'</span>'+
      '<span class="ct">'+r.n+'</span></button>'});
    h+='</div>'}
@@ -2058,7 +2108,7 @@ function renderRail(){const rail=$('rail');if(!rail)return;
  const q=PQ.name.trim().toLowerCase();
  const list=PEOPLE.filter(p=>!q||pname(p).toLowerCase().includes(q));
  rail.innerHTML=list.length?list.map(p=>'<button class="p'+(S.picked.has(p.id)?' on':'')+
-  '" data-p="'+p.id+'">'+(p.fid?'<img src="/face/'+p.fid+'" alt="">':'<div class="no"></div>')+
+  '" data-p="'+p.id+'">'+(p.fid?'<img src="'+API_BASE+'/face/'+p.fid+'" alt="">':'<div class="no"></div>')+
   '<span class="pen">'+svg('i-edit')+'</span><b>'+esc(pname(p))+'</b><small>'+p.n+
   '</small></button>').join(''):
   '<div style="font-size:12px;color:var(--dim);padding:10px">No match</div>';
@@ -2172,6 +2222,12 @@ document.addEventListener('keydown',e=>{
 new IntersectionObserver(es=>{if(es[0].isIntersecting)loadMore()},
  {rootMargin:'900px'}).observe($('sentinel'));
 (async()=>{A=await get('/api/albums').catch(()=>null);
+ if(window.ApertureMedia){
+  if(!A)A={total:0,bytes:0,fav:0,videos:0,trash:0,trashbytes:0,retention:30,
+   shared:'/Aperture',folders:[],apps:[],
+   caps:{opencv:false,face_mode:'off',ffmpeg:false},warm:{done:0,total:0}};
+  prefs();go('photos');return;
+ }
  if(!A)return toast('Could not reach the server','bad');
  prefs();go('photos');
  const j=await get('/api/job').catch(()=>null);
@@ -2180,5 +2236,5 @@ new IntersectionObserver(es=>{if(es[0].isIntersecting)loadMore()},
  setInterval(async()=>{const w=await get('/api/job').catch(()=>null);
   if(w&&!w.warm.running&&w.warm.done<w.warm.total)post('/api/warm').catch(()=>{})},60000)})();
 </script><script src="/app.js"></script>
-<script>if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js");</script>
+<script>if (!window.ApertureMedia && "serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js");</script>
 </body></html>

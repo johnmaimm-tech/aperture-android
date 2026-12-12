@@ -2,10 +2,12 @@ package com.aperture.gallery;
 
 import android.app.Activity;
 import android.app.DownloadManager;
+import android.content.ContentUris;
+import android.content.ContentValues;
 import android.content.Context;
 import android.content.Intent;
-import android.content.ContentUris;
 import android.content.pm.PackageManager;
+import android.database.ContentObserver;
 import android.database.Cursor;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
@@ -13,8 +15,12 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Environment;
+import android.os.Handler;
+import android.os.Looper;
 import android.provider.MediaStore;
 import android.util.Size;
+import android.view.View;
+import android.view.WindowManager;
 import android.webkit.DownloadListener;
 import android.webkit.JavascriptInterface;
 import android.webkit.ValueCallback;
@@ -24,13 +30,21 @@ import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
+import android.widget.FrameLayout;
 import android.widget.Toast;
+
+import androidx.exifinterface.media.ExifInterface;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileOutputStream;
 import java.io.InputStream;
+import java.io.OutputStream;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -43,13 +57,22 @@ public class MainActivity extends Activity {
     private static final int FILE_REQUEST = 1001;
     private static final int MEDIA_PERMISSION_REQUEST = 2001;
 
-    private final String HOME_URL =
-            "https://aperture-szlu.onrender.com";
+    private static final String HOME_URL = "https://aperture.local/";
 
-    private final Map<String, Uri> mediaUris =
-            new ConcurrentHashMap<>();
+    private volatile Map<String, Uri> mediaUris = new ConcurrentHashMap<>();
+    private volatile String cachedMedia = null;
 
     private boolean permissionDialogShown = false;
+
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    private ContentObserver mediaObserver;
+    private final Runnable refreshRunnable = () -> {
+        cachedMedia = null;
+        notifyGallery();
+    };
+
+    private View customView;
+    private WebChromeClient.CustomViewCallback customViewCallback;
 
     private boolean granted(String permission) {
         return Build.VERSION.SDK_INT >= 23 &&
@@ -61,7 +84,6 @@ public class MainActivity extends Activity {
         if (Build.VERSION.SDK_INT < 33) {
             return granted("android.permission.READ_EXTERNAL_STORAGE");
         }
-
         return granted("android.permission.READ_MEDIA_IMAGES")
                 || (Build.VERSION.SDK_INT >= 34
                 && granted("android.permission.READ_MEDIA_VISUAL_USER_SELECTED"));
@@ -71,275 +93,479 @@ public class MainActivity extends Activity {
         if (Build.VERSION.SDK_INT < 33) {
             return granted("android.permission.READ_EXTERNAL_STORAGE");
         }
-
         return granted("android.permission.READ_MEDIA_VIDEO")
                 || (Build.VERSION.SDK_INT >= 34
                 && granted("android.permission.READ_MEDIA_VISUAL_USER_SELECTED"));
     }
 
+    private boolean isPartial() {
+        return Build.VERSION.SDK_INT >= 34
+                && granted("android.permission.READ_MEDIA_VISUAL_USER_SELECTED")
+                && !(granted("android.permission.READ_MEDIA_IMAGES")
+                && granted("android.permission.READ_MEDIA_VIDEO"));
+    }
+
     private void requestMediaPermissions() {
         if (Build.VERSION.SDK_INT < 23 || permissionDialogShown) return;
 
-        String[] permissions;
+        ArrayList<String> list = new ArrayList<>();
 
         if (Build.VERSION.SDK_INT >= 34) {
-            permissions = new String[] {
-                    "android.permission.READ_MEDIA_IMAGES",
-                    "android.permission.READ_MEDIA_VIDEO",
-                    "android.permission.READ_MEDIA_VISUAL_USER_SELECTED"
-            };
+            list.add("android.permission.READ_MEDIA_IMAGES");
+            list.add("android.permission.READ_MEDIA_VIDEO");
+            list.add("android.permission.READ_MEDIA_VISUAL_USER_SELECTED");
         } else if (Build.VERSION.SDK_INT >= 33) {
-            permissions = new String[] {
-                    "android.permission.READ_MEDIA_IMAGES",
-                    "android.permission.READ_MEDIA_VIDEO"
-            };
+            list.add("android.permission.READ_MEDIA_IMAGES");
+            list.add("android.permission.READ_MEDIA_VIDEO");
         } else {
-            permissions = new String[] {
-                    "android.permission.READ_EXTERNAL_STORAGE"
-            };
+            list.add("android.permission.READ_EXTERNAL_STORAGE");
+            if (Build.VERSION.SDK_INT < 29) {
+                list.add("android.permission.WRITE_EXTERNAL_STORAGE");
+            }
+        }
+
+        if (Build.VERSION.SDK_INT >= 29) {
+            list.add("android.permission.ACCESS_MEDIA_LOCATION");
         }
 
         boolean missing = false;
-
-        for (String permission : permissions) {
-            if (!granted(permission)) {
-                missing = true;
-                break;
-            }
+        for (String permission : list) {
+            if (!granted(permission)) { missing = true; break; }
         }
 
         if (missing) {
             permissionDialogShown = true;
-            requestPermissions(permissions, MEDIA_PERMISSION_REQUEST);
+            requestPermissions(list.toArray(new String[0]),
+                    MEDIA_PERMISSION_REQUEST);
         }
     }
 
     private void notifyGallery() {
         if (webView == null) return;
-
         runOnUiThread(() -> {
             if (webView != null) {
                 webView.evaluateJavascript(
                         "if(window.apertureMediaReady){window.apertureMediaReady();}",
-                        null
-                );
+                        null);
             }
         });
     }
 
-    private JSONArray scanMedia() {
+    private void toast(final String message) {
+        runOnUiThread(() -> Toast.makeText(MainActivity.this,
+                message, Toast.LENGTH_SHORT).show());
+    }
+
+    private synchronized String scanMedia() {
+        if (cachedMedia != null) return cachedMedia;
+
         JSONArray result = new JSONArray();
-        mediaUris.clear();
+        Map<String, Uri> newUris = new ConcurrentHashMap<>();
 
         if (canReadImages()) {
-            scanCollection(
-                    MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
-                    false,
-                    result
-            );
+            scanCollection(MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+                    false, result, newUris);
         }
-
         if (canReadVideos()) {
-            scanCollection(
-                    MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
-                    true,
-                    result
-            );
+            scanCollection(MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
+                    true, result, newUris);
         }
 
-        return result;
+        mediaUris = newUris;
+        cachedMedia = result.toString();
+        return cachedMedia;
     }
 
     private void scanCollection(
             Uri collection,
             boolean video,
-            JSONArray output
+            JSONArray output,
+            Map<String, Uri> uris
     ) {
-        String[] columns;
-
-        if (video) {
-            columns = new String[] {
-                    MediaStore.Video.Media._ID,
-                    MediaStore.Video.Media.DISPLAY_NAME,
-                    MediaStore.Video.Media.SIZE,
-                    MediaStore.Video.Media.DATE_ADDED,
-                    MediaStore.Video.Media.DATE_TAKEN,
-                    MediaStore.Video.Media.MIME_TYPE,
-                    MediaStore.Video.Media.DURATION
-            };
+        ArrayList<String> cols = new ArrayList<>();
+        cols.add(MediaStore.MediaColumns._ID);
+        cols.add(MediaStore.MediaColumns.DISPLAY_NAME);
+        cols.add(MediaStore.MediaColumns.SIZE);
+        cols.add(MediaStore.MediaColumns.DATE_ADDED);
+        cols.add(video ? MediaStore.Video.Media.DATE_TAKEN
+                : MediaStore.Images.Media.DATE_TAKEN);
+        cols.add(MediaStore.MediaColumns.DATE_MODIFIED);
+        cols.add(MediaStore.MediaColumns.MIME_TYPE);
+        cols.add(video ? MediaStore.Video.Media.WIDTH
+                : MediaStore.Images.Media.WIDTH);
+        cols.add(video ? MediaStore.Video.Media.HEIGHT
+                : MediaStore.Images.Media.HEIGHT);
+        cols.add(MediaStore.Images.Media.BUCKET_ID);
+        cols.add(MediaStore.Images.Media.BUCKET_DISPLAY_NAME);
+        if (Build.VERSION.SDK_INT >= 29) {
+            cols.add(MediaStore.MediaColumns.RELATIVE_PATH);
         } else {
-            columns = new String[] {
-                    MediaStore.Images.Media._ID,
-                    MediaStore.Images.Media.DISPLAY_NAME,
-                    MediaStore.Images.Media.SIZE,
-                    MediaStore.Images.Media.DATE_ADDED,
-                    MediaStore.Images.Media.DATE_TAKEN,
-                    MediaStore.Images.Media.MIME_TYPE
-            };
+            cols.add(MediaStore.MediaColumns.DATA);
         }
+        if (video) cols.add(MediaStore.Video.Media.DURATION);
 
         Cursor cursor = null;
-
         try {
             cursor = getContentResolver().query(
                     collection,
-                    columns,
+                    cols.toArray(new String[0]),
                     null,
                     null,
-                    MediaStore.MediaColumns.DATE_ADDED + " DESC"
-            );
+                    MediaStore.MediaColumns.DATE_ADDED + " DESC");
 
             if (cursor == null) return;
 
-            int idCol = cursor.getColumnIndexOrThrow(
-                    MediaStore.MediaColumns._ID);
-            int nameCol = cursor.getColumnIndexOrThrow(
-                    MediaStore.MediaColumns.DISPLAY_NAME);
-            int sizeCol = cursor.getColumnIndexOrThrow(
-                    MediaStore.MediaColumns.SIZE);
-            int addedCol = cursor.getColumnIndexOrThrow(
-                    MediaStore.MediaColumns.DATE_ADDED);
-            int takenCol = cursor.getColumnIndex(
-                    MediaStore.MediaColumns.DATE_TAKEN);
-            int mimeCol = cursor.getColumnIndex(
-                    MediaStore.MediaColumns.MIME_TYPE);
-            int durationCol = video
-                    ? cursor.getColumnIndex(MediaStore.Video.Media.DURATION)
-                    : -1;
+            int idCol = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns._ID);
+            int nameCol = cursor.getColumnIndex(MediaStore.MediaColumns.DISPLAY_NAME);
+            int sizeCol = cursor.getColumnIndex(MediaStore.MediaColumns.SIZE);
+            int addedCol = cursor.getColumnIndex(MediaStore.MediaColumns.DATE_ADDED);
+            int takenCol = cursor.getColumnIndex(video
+                    ? MediaStore.Video.Media.DATE_TAKEN
+                    : MediaStore.Images.Media.DATE_TAKEN);
+            int modCol = cursor.getColumnIndex(MediaStore.MediaColumns.DATE_MODIFIED);
+            int mimeCol = cursor.getColumnIndex(MediaStore.MediaColumns.MIME_TYPE);
+            int wCol = cursor.getColumnIndex(video
+                    ? MediaStore.Video.Media.WIDTH : MediaStore.Images.Media.WIDTH);
+            int hCol = cursor.getColumnIndex(video
+                    ? MediaStore.Video.Media.HEIGHT : MediaStore.Images.Media.HEIGHT);
+            int bidCol = cursor.getColumnIndex(MediaStore.Images.Media.BUCKET_ID);
+            int bnmCol = cursor.getColumnIndex(MediaStore.Images.Media.BUCKET_DISPLAY_NAME);
+            int pathCol = cursor.getColumnIndex(Build.VERSION.SDK_INT >= 29
+                    ? MediaStore.MediaColumns.RELATIVE_PATH
+                    : MediaStore.MediaColumns.DATA);
+            int durCol = video
+                    ? cursor.getColumnIndex(MediaStore.Video.Media.DURATION) : -1;
 
             while (cursor.moveToNext()) {
-                long id = cursor.getLong(idCol);
-                String name = cursor.getString(nameCol);
+                try {
+                    long id = cursor.getLong(idCol);
+                    String name = nameCol >= 0 ? cursor.getString(nameCol) : null;
+                    if (name == null || name.trim().isEmpty()) {
+                        name = video ? "Video" : "Photo";
+                    }
 
-                if (name == null || name.trim().isEmpty()) {
-                    name = video ? "Video" : "Photo";
+                    long size = sizeCol >= 0 ? cursor.getLong(sizeCol) : 0;
+                    long added = addedCol >= 0 ? cursor.getLong(addedCol) : 0;
+                    long taken = takenCol >= 0 && !cursor.isNull(takenCol)
+                            ? cursor.getLong(takenCol) : 0;
+                    long timestamp = taken > 0 ? taken / 1000 : added;
+                    long modified = modCol >= 0 ? cursor.getLong(modCol) : 0;
+
+                    String mime = mimeCol >= 0 && !cursor.isNull(mimeCol)
+                            ? cursor.getString(mimeCol)
+                            : (video ? "video/*" : "image/*");
+
+                    long duration = durCol >= 0 && !cursor.isNull(durCol)
+                            ? cursor.getLong(durCol) / 1000 : 0;
+
+                    int width = wCol >= 0 ? cursor.getInt(wCol) : 0;
+                    int height = hCol >= 0 ? cursor.getInt(hCol) : 0;
+
+                    String bucket = bnmCol >= 0 ? cursor.getString(bnmCol) : null;
+                    if (bucket == null || bucket.trim().isEmpty()) {
+                        bucket = video ? "Videos" : "Photos";
+                    }
+                    long bucketId = bidCol >= 0 ? cursor.getLong(bidCol) : 0;
+
+                    String relpath = pathCol >= 0 && !cursor.isNull(pathCol)
+                            ? cursor.getString(pathCol) : "";
+
+                    Uri contentUri = ContentUris.withAppendedId(collection, id);
+                    String key = (video ? "video_" : "image_") + id;
+                    uris.put(key, contentUri);
+
+                    JSONObject item = new JSONObject();
+                    item.put("id", "phone_" + key);
+                    item.put("name", name);
+                    item.put("kind", video ? "video" : "image");
+                    item.put("size", size);
+                    item.put("taken_at", timestamp);
+                    item.put("modified", modified);
+                    item.put("duration", duration);
+                    item.put("width", width);
+                    item.put("height", height);
+                    item.put("bucket", bucket);
+                    item.put("bucket_id", bucketId);
+                    item.put("relpath", relpath);
+                    item.put("app", bucket);
+                    item.put("local", true);
+                    item.put("favorite", 0);
+                    item.put("mime", mime);
+                    item.put("thumb_url", "https://aperture.local/thumb/" + key);
+                    item.put("full_url", "https://aperture.local/media/" + key);
+
+                    output.put(item);
+                } catch (Exception ignored) {
                 }
-
-                long size = cursor.getLong(sizeCol);
-                long added = cursor.getLong(addedCol);
-                long taken = takenCol >= 0 && !cursor.isNull(takenCol)
-                        ? cursor.getLong(takenCol) : 0;
-
-                long timestamp = taken > 0
-                        ? taken / 1000
-                        : added;
-
-                String mime = mimeCol >= 0 && !cursor.isNull(mimeCol)
-                        ? cursor.getString(mimeCol)
-                        : (video ? "video/*" : "image/*");
-
-                long duration = durationCol >= 0
-                        && !cursor.isNull(durationCol)
-                        ? cursor.getLong(durationCol) / 1000
-                        : 0;
-
-                Uri contentUri = ContentUris.withAppendedId(
-                        collection, id);
-
-                String key = (video ? "video_" : "image_") + id;
-                mediaUris.put(key, contentUri);
-
-                JSONObject item = new JSONObject();
-
-                item.put("id", "phone_" + key);
-                item.put("name", name);
-                item.put("kind", video ? "video" : "image");
-                item.put("size", size);
-                item.put("taken_at", timestamp);
-                item.put("duration", duration);
-                item.put("app", "On this phone");
-                item.put("local", true);
-                item.put("favorite", 0);
-                item.put("mime", mime);
-                item.put("thumb_url",
-                        "https://aperture.local/thumb/" + key);
-                item.put("full_url",
-                        "https://aperture.local/media/" + key);
-
-                output.put(item);
             }
-
         } catch (Exception ignored) {
         } finally {
             if (cursor != null) cursor.close();
         }
     }
 
-    private WebResourceResponse mediaResponse(
-            String key,
-            boolean thumbnail
-    ) {
+    private Uri resolveUri(String key) {
         Uri uri = mediaUris.get(key);
-
-        if (uri == null) {
-            return new WebResourceResponse(
-                    "text/plain",
-                    "UTF-8",
-                    404,
-                    "Not Found",
-                    new HashMap<>(),
-                    null
-            );
+        if (uri != null) return uri;
+        try {
+            if (key.startsWith("image_")) {
+                long id = Long.parseLong(key.substring(6));
+                uri = ContentUris.withAppendedId(
+                        MediaStore.Images.Media.EXTERNAL_CONTENT_URI, id);
+            } else if (key.startsWith("video_")) {
+                long id = Long.parseLong(key.substring(6));
+                uri = ContentUris.withAppendedId(
+                        MediaStore.Video.Media.EXTERNAL_CONTENT_URI, id);
+            }
+            if (uri != null) mediaUris.put(key, uri);
+        } catch (Exception ignored) {
         }
+        return uri;
+    }
+
+    private void putTag(JSONObject o, String k, String v) {
+        try {
+            if (v != null && !v.trim().isEmpty()) o.put(k, v.trim());
+        } catch (Exception ignored) {
+        }
+    }
+
+    private String readExif(String key) {
+        JSONObject o = new JSONObject();
+        Uri uri = resolveUri(key);
+        if (uri == null) return o.toString();
+
+        InputStream in = null;
+        try {
+            Uri exifUri = uri;
+            if (Build.VERSION.SDK_INT >= 29) {
+                try {
+                    exifUri = MediaStore.setRequireOriginal(uri);
+                } catch (Exception ignored) {
+                }
+            }
+            try {
+                in = getContentResolver().openInputStream(exifUri);
+            } catch (Exception e) {
+                in = null;
+            }
+            if (in == null) in = getContentResolver().openInputStream(uri);
+            if (in == null) return o.toString();
+
+            ExifInterface exif = new ExifInterface(in);
+
+            float[] latlong = new float[2];
+            if (exif.getLatLong(latlong)) {
+                o.put("lat", latlong[0]);
+                o.put("lon", latlong[1]);
+            }
+            double alt = exif.getAltitude(Double.NaN);
+            if (!Double.isNaN(alt)) o.put("altitude", alt);
+
+            putTag(o, "datetime", exif.getAttribute(ExifInterface.TAG_DATETIME));
+            putTag(o, "make", exif.getAttribute(ExifInterface.TAG_MAKE));
+            putTag(o, "model", exif.getAttribute(ExifInterface.TAG_MODEL));
+            putTag(o, "software", exif.getAttribute(ExifInterface.TAG_SOFTWARE));
+            putTag(o, "exposure", exif.getAttribute(ExifInterface.TAG_EXPOSURE_TIME));
+            putTag(o, "fnumber", exif.getAttribute(ExifInterface.TAG_F_NUMBER));
+            putTag(o, "iso", exif.getAttribute(ExifInterface.TAG_PHOTOGRAPHIC_SENSITIVITY));
+            putTag(o, "focal", exif.getAttribute(ExifInterface.TAG_FOCAL_LENGTH));
+            putTag(o, "orientation", exif.getAttribute(ExifInterface.TAG_ORIENTATION));
+            putTag(o, "flash", exif.getAttribute(ExifInterface.TAG_FLASH));
+            putTag(o, "exif_width", exif.getAttribute(ExifInterface.TAG_IMAGE_WIDTH));
+            putTag(o, "exif_height", exif.getAttribute(ExifInterface.TAG_IMAGE_LENGTH));
+        } catch (Exception ignored) {
+        } finally {
+            if (in != null) try { in.close(); } catch (Exception ignored) { }
+        }
+        return o.toString();
+    }
+
+    private Bitmap decodeSampled(Uri uri, int max) {
+        try {
+            BitmapFactory.Options bounds = new BitmapFactory.Options();
+            bounds.inJustDecodeBounds = true;
+            InputStream in = getContentResolver().openInputStream(uri);
+            if (in == null) return null;
+            BitmapFactory.decodeStream(in, null, bounds);
+            in.close();
+            int w = bounds.outWidth, h = bounds.outHeight;
+            if (w <= 0 || h <= 0) return null;
+            int sample = 1;
+            while (Math.max(w, h) / sample > max * 2) sample *= 2;
+            BitmapFactory.Options opts = new BitmapFactory.Options();
+            opts.inSampleSize = sample;
+            InputStream in2 = getContentResolver().openInputStream(uri);
+            if (in2 == null) return null;
+            Bitmap b = BitmapFactory.decodeStream(in2, null, opts);
+            in2.close();
+            return b;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private WebResourceResponse notFound() {
+        return new WebResourceResponse("text/plain", "UTF-8",
+                404, "Not Found", new HashMap<>(), null);
+    }
+
+    private WebResourceResponse mediaResponse(String key, boolean thumbnail) {
+        Uri uri = resolveUri(key);
+        if (uri == null) return notFound();
 
         try {
-            if (thumbnail && Build.VERSION.SDK_INT >= 29) {
-                Bitmap bitmap = getContentResolver().loadThumbnail(
-                        uri,
-                        new Size(640, 640),
-                        null
-                );
+            if (thumbnail) {
+                Bitmap bitmap = null;
+                if (Build.VERSION.SDK_INT >= 29) {
+                    try {
+                        bitmap = getContentResolver().loadThumbnail(
+                                uri, new Size(640, 640), null);
+                    } catch (Exception ignored) {
+                    }
+                } else {
+                    try {
+                        long id = ContentUris.parseId(uri);
+                        bitmap = key.startsWith("video_")
+                                ? MediaStore.Video.Thumbnails.getThumbnail(
+                                getContentResolver(), id,
+                                MediaStore.Video.Thumbnails.MINI_KIND, null)
+                                : MediaStore.Images.Thumbnails.getThumbnail(
+                                getContentResolver(), id,
+                                MediaStore.Images.Thumbnails.MINI_KIND, null);
+                    } catch (Exception ignored) {
+                    }
+                }
+                if (bitmap == null) bitmap = decodeSampled(uri, 640);
 
-                ByteArrayOutputStream output =
-                        new ByteArrayOutputStream();
-
-                bitmap.compress(
-                        Bitmap.CompressFormat.JPEG,
-                        82,
-                        output
-                );
-
-                bitmap.recycle();
-
-                Map<String, String> headers = new HashMap<>();
-                headers.put("Cache-Control", "private, max-age=3600");
-
-                return new WebResourceResponse(
-                        "image/jpeg",
-                        null,
-                        200,
-                        "OK",
-                        headers,
-                        new java.io.ByteArrayInputStream(output.toByteArray())
-                );
+                if (bitmap != null) {
+                    ByteArrayOutputStream output = new ByteArrayOutputStream();
+                    bitmap.compress(Bitmap.CompressFormat.JPEG, 82, output);
+                    bitmap.recycle();
+                    Map<String, String> headers = new HashMap<>();
+                    headers.put("Cache-Control", "private, max-age=3600");
+                    return new WebResourceResponse("image/jpeg", null,
+                            200, "OK", headers,
+                            new ByteArrayInputStream(output.toByteArray()));
+                }
             }
 
             String mime = getContentResolver().getType(uri);
             if (mime == null) mime = "application/octet-stream";
-
             InputStream stream = getContentResolver().openInputStream(uri);
-
-            if (stream == null) {
-                return new WebResourceResponse(
-                        "text/plain", "UTF-8", null);
-            }
-
-            return new WebResourceResponse(
-                    mime,
-                    null,
-                    stream
-            );
-
+            if (stream == null) return notFound();
+            return new WebResourceResponse(mime, null, stream);
         } catch (Exception e) {
-            return new WebResourceResponse(
-                    "text/plain",
-                    "UTF-8",
-                    404,
-                    "Media unavailable",
-                    new HashMap<>(),
-                    null
-            );
+            return notFound();
         }
+    }
+
+    private WebResourceResponse shellResponse(String path) {
+        String name;
+        if (path == null || path.equals("/") || path.equals("/index.html")) {
+            name = "index.html";
+        } else if (path.equals("/app.js")) {
+            name = "app.js";
+        } else if (path.equals("/sw.js")) {
+            name = "sw.js";
+        } else if (path.equals("/manifest.webmanifest")) {
+            name = "manifest.webmanifest";
+        } else if (path.equals("/icon-192.png")) {
+            name = "icon-192.png";
+        } else if (path.equals("/icon-512.png")) {
+            name = "icon-512.png";
+        } else {
+            return notFound();
+        }
+
+        String mime = name.endsWith(".html") ? "text/html"
+                : name.endsWith(".js") ? "application/javascript"
+                : name.endsWith(".webmanifest") ? "application/manifest+json"
+                : "image/png";
+        try {
+            InputStream in = getAssets().open("web/" + name);
+            ByteArrayOutputStream buf = new ByteArrayOutputStream();
+            byte[] chunk = new byte[16384];
+            int n;
+            while ((n = in.read(chunk)) > 0) buf.write(chunk, 0, n);
+            in.close();
+            Map<String, String> headers = new HashMap<>();
+            headers.put("Cache-Control", "no-cache");
+            return new WebResourceResponse(mime, "UTF-8",
+                    200, "OK", headers,
+                    new ByteArrayInputStream(buf.toByteArray()));
+        } catch (Exception e) {
+            return notFound();
+        }
+    }
+
+    private void copy(InputStream in, OutputStream out) throws Exception {
+        byte[] buf = new byte[65536];
+        int n;
+        while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+        out.flush();
+    }
+
+    private void saveLocalCopy(final String key) {
+        final Uri uri = resolveUri(key);
+        if (uri == null) {
+            toast("Media unavailable");
+            return;
+        }
+        new Thread(() -> {
+            try {
+                String name = "Aperture_" + System.currentTimeMillis();
+                String mime = getContentResolver().getType(uri);
+                Cursor c = getContentResolver().query(uri,
+                        new String[]{MediaStore.MediaColumns.DISPLAY_NAME},
+                        null, null, null);
+                if (c != null) {
+                    try {
+                        if (c.moveToFirst()) {
+                            String dn = c.getString(0);
+                            if (dn != null && !dn.trim().isEmpty()) name = dn;
+                        }
+                    } finally {
+                        c.close();
+                    }
+                }
+
+                if (Build.VERSION.SDK_INT >= 29) {
+                    ContentValues values = new ContentValues();
+                    values.put(MediaStore.Downloads.DISPLAY_NAME, name);
+                    values.put(MediaStore.Downloads.MIME_TYPE,
+                            mime == null ? "application/octet-stream" : mime);
+                    values.put(MediaStore.Downloads.IS_PENDING, 1);
+                    Uri dest = getContentResolver().insert(
+                            MediaStore.Downloads.EXTERNAL_CONTENT_URI, values);
+                    if (dest == null) throw new Exception("insert failed");
+                    InputStream in = getContentResolver().openInputStream(uri);
+                    OutputStream out = getContentResolver().openOutputStream(dest);
+                    if (in == null || out == null) throw new Exception("stream failed");
+                    copy(in, out);
+                    out.close();
+                    in.close();
+                    values.clear();
+                    values.put(MediaStore.Downloads.IS_PENDING, 0);
+                    getContentResolver().update(dest, values, null, null);
+                } else {
+                    File dir = Environment.getExternalStoragePublicDir(
+                            Environment.DIRECTORY_DOWNLOADS);
+                    File outFile = new File(dir, name);
+                    InputStream in = getContentResolver().openInputStream(uri);
+                    FileOutputStream out = new FileOutputStream(outFile);
+                    if (in == null) throw new Exception("stream failed");
+                    copy(in, out);
+                    out.close();
+                    in.close();
+                    sendBroadcast(new Intent(Intent.ACTION_MEDIA_SCANNER_SCAN_FILE,
+                            Uri.fromFile(outFile)));
+                }
+                toast("Saved to Downloads");
+            } catch (Exception e) {
+                toast("Could not save copy");
+            }
+        }).start();
     }
 
     private class MediaBridge {
@@ -347,7 +573,7 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public String getMedia() {
             try {
-                return scanMedia().toString();
+                return scanMedia();
             } catch (Exception e) {
                 return "[]";
             }
@@ -361,6 +587,45 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public void requestPermission() {
             runOnUiThread(() -> requestMediaPermissions());
+        }
+
+        @JavascriptInterface
+        public boolean isPartialAccess() {
+            return isPartial();
+        }
+
+        @JavascriptInterface
+        public String getExif(String key) {
+            try {
+                return readExif(key);
+            } catch (Exception e) {
+                return "{}";
+            }
+        }
+
+        @JavascriptInterface
+        public void saveCopy(String key) {
+            saveLocalCopy(key);
+        }
+
+        @JavascriptInterface
+        public void refresh() {
+            cachedMedia = null;
+            notifyGallery();
+        }
+    }
+
+    private void hideCustomView() {
+        if (customView == null) return;
+        FrameLayout decor = (FrameLayout) getWindow().getDecorView();
+        decor.removeView(customView);
+        customView = null;
+        webView.setVisibility(View.VISIBLE);
+        decor.setSystemUiVisibility(View.SYSTEM_UI_FLAG_VISIBLE);
+        getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        if (customViewCallback != null) {
+            customViewCallback.onCustomViewHidden();
+            customViewCallback = null;
         }
     }
 
@@ -379,70 +644,44 @@ public class MainActivity extends Activity {
         settings.setAllowContentAccess(true);
         settings.setJavaScriptCanOpenWindowsAutomatically(true);
         settings.setSupportMultipleWindows(false);
-        settings.setMixedContentMode(
-                WebSettings.MIXED_CONTENT_NEVER_ALLOW);
+        settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
 
-        webView.addJavascriptInterface(
-                new MediaBridge(),
-                "ApertureMedia"
-        );
+        webView.addJavascriptInterface(new MediaBridge(), "ApertureMedia");
 
         webView.setWebViewClient(new WebViewClient() {
 
             @Override
             public WebResourceResponse shouldInterceptRequest(
-                    WebView view,
-                    WebResourceRequest request
-            ) {
+                    WebView view, WebResourceRequest request) {
                 Uri url = request.getUrl();
-
                 if ("aperture.local".equals(url.getHost())) {
                     String path = url.getPath();
-
                     if (path != null && path.startsWith("/thumb/")) {
-                        return mediaResponse(
-                                path.substring("/thumb/".length()),
-                                true
-                        );
+                        return mediaResponse(path.substring(7), true);
                     }
-
                     if (path != null && path.startsWith("/media/")) {
-                        return mediaResponse(
-                                path.substring("/media/".length()),
-                                false
-                        );
+                        return mediaResponse(path.substring(7), false);
                     }
+                    return shellResponse(path);
                 }
-
                 return super.shouldInterceptRequest(view, request);
             }
 
             @SuppressWarnings("deprecation")
             @Override
             public WebResourceResponse shouldInterceptRequest(
-                    WebView view,
-                    String url
-            ) {
+                    WebView view, String url) {
                 Uri parsed = Uri.parse(url);
-
                 if ("aperture.local".equals(parsed.getHost())) {
                     String path = parsed.getPath();
-
                     if (path != null && path.startsWith("/thumb/")) {
-                        return mediaResponse(
-                                path.substring("/thumb/".length()),
-                                true
-                        );
+                        return mediaResponse(path.substring(7), true);
                     }
-
                     if (path != null && path.startsWith("/media/")) {
-                        return mediaResponse(
-                                path.substring("/media/".length()),
-                                false
-                        );
+                        return mediaResponse(path.substring(7), false);
                     }
+                    return shellResponse(path);
                 }
-
                 return super.shouldInterceptRequest(view, url);
             }
         });
@@ -450,71 +689,88 @@ public class MainActivity extends Activity {
         webView.setWebChromeClient(new WebChromeClient() {
             @Override
             public boolean onShowFileChooser(
-                    WebView view,
-                    ValueCallback<Uri[]> callback,
-                    FileChooserParams params
-            ) {
-                if (fileCallback != null) {
-                    fileCallback.onReceiveValue(null);
-                }
-
+                    WebView view, ValueCallback<Uri[]> callback,
+                    FileChooserParams params) {
+                if (fileCallback != null) fileCallback.onReceiveValue(null);
                 fileCallback = callback;
-
                 try {
                     Intent intent = params.createIntent();
                     startActivityForResult(intent, FILE_REQUEST);
                 } catch (Exception e) {
                     fileCallback = null;
-                    Toast.makeText(
-                            MainActivity.this,
-                            "Unable to open file picker",
-                            Toast.LENGTH_SHORT
-                    ).show();
+                    Toast.makeText(MainActivity.this,
+                            "Unable to open file picker", Toast.LENGTH_SHORT).show();
                     return false;
                 }
-
                 return true;
+            }
+
+            @Override
+            public void onShowCustomView(View view, CustomViewCallback callback) {
+                if (customView != null) {
+                    callback.onCustomViewHidden();
+                    return;
+                }
+                customView = view;
+                customViewCallback = callback;
+                webView.setVisibility(View.GONE);
+                FrameLayout decor = (FrameLayout) getWindow().getDecorView();
+                decor.addView(view, new FrameLayout.LayoutParams(
+                        FrameLayout.LayoutParams.MATCH_PARENT,
+                        FrameLayout.LayoutParams.MATCH_PARENT));
+                getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                decor.setSystemUiVisibility(View.SYSTEM_UI_FLAG_FULLSCREEN
+                        | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                        | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY);
+            }
+
+            @Override
+            public void onHideCustomView() {
+                hideCustomView();
             }
         });
 
-        webView.setDownloadListener(
-                new DownloadListener() {
-                    @Override
-                    public void onDownloadStart(
-                            String url,
-                            String userAgent,
-                            String contentDisposition,
-                            String mimeType,
-                            long contentLength
-                    ) {
-                        DownloadManager.Request request =
-                                new DownloadManager.Request(Uri.parse(url));
-
-                        request.setMimeType(mimeType);
-                        request.addRequestHeader("User-Agent", userAgent);
-                        request.setNotificationVisibility(
-                                DownloadManager.Request
-                                        .VISIBILITY_VISIBLE_NOTIFY_COMPLETED
-                        );
-                        request.setDestinationInExternalPublicDir(
-                                Environment.DIRECTORY_DOWNLOADS,
-                                "Aperture_" + System.currentTimeMillis()
-                        );
-
-                        DownloadManager manager =
-                                (DownloadManager) getSystemService(
-                                        Context.DOWNLOAD_SERVICE);
-
-                        manager.enqueue(request);
-
-                        Toast.makeText(
-                                MainActivity.this,
-                                "Download started",
-                                Toast.LENGTH_SHORT
-                        ).show();
+        webView.setDownloadListener(new DownloadListener() {
+            @Override
+            public void onDownloadStart(String url, String userAgent,
+                                        String contentDisposition, String mimeType,
+                                        long contentLength) {
+                Uri u = Uri.parse(url);
+                if ("aperture.local".equals(u.getHost())) {
+                    String p = u.getPath();
+                    if (p != null && p.startsWith("/media/")) {
+                        saveLocalCopy(p.substring(7));
                     }
+                    return;
                 }
-        );
+                DownloadManager.Request request =
+                        new DownloadManager.Request(u);
+                request.setMimeType(mimeType);
+                request.addRequestHeader("User-Agent", userAgent);
+                request.setNotificationVisibility(DownloadManager.Request
+                        .VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
+                request.setDestinationInExternalPublicDir(
+                        Environment.DIRECTORY_DOWNLOADS,
+                        "Aperture_" + System.currentTimeMillis());
+                DownloadManager manager = (DownloadManager)
+                        getSystemService(Context.DOWNLOAD_SERVICE);
+                manager.enqueue(request);
+                Toast.makeText(MainActivity.this,
+                        "Download started", Toast.LENGTH_SHORT).show();
+            }
+        });
+
+        mediaObserver = new ContentObserver(mainHandler) {
+            @Override
+            public void onChange(boolean selfChange) {
+                mainHandler.removeCallbacks(refreshRunnable);
+                mainHandler.postDelayed(refreshRunnable, 600);
+            }
+        };
+        getContentResolver().registerContentObserver(
+                MediaStore.Images.Media.EXTERNAL_CONTENT_URI, true, mediaObserver);
+        getContentResolver().registerContentObserver(
+                MediaStore.Video.Media.EXTERNAL_CONTENT_URI, true, mediaObserver);
 
         if (savedInstanceState == null) {
             webView.loadUrl(HOME_URL);
@@ -527,16 +783,11 @@ public class MainActivity extends Activity {
 
     @Override
     public void onRequestPermissionsResult(
-            int requestCode,
-            String[] permissions,
-            int[] grantResults
-    ) {
-        super.onRequestPermissionsResult(
-                requestCode, permissions, grantResults);
-
+            int requestCode, String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
         if (requestCode == MEDIA_PERMISSION_REQUEST) {
             permissionDialogShown = false;
-            mediaUris.clear();
+            cachedMedia = null;
             notifyGallery();
         }
     }
@@ -544,53 +795,43 @@ public class MainActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
-
-        if (webView != null) {
-            notifyGallery();
-        }
+        if (webView != null) notifyGallery();
     }
 
     @Override
     protected void onActivityResult(
-            int requestCode,
-            int resultCode,
-            Intent data
-    ) {
+            int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
-
         if (requestCode == FILE_REQUEST && fileCallback != null) {
             Uri[] results = null;
-
             if (resultCode == Activity.RESULT_OK && data != null) {
                 if (data.getClipData() != null) {
                     int count = data.getClipData().getItemCount();
                     results = new Uri[count];
-
                     for (int i = 0; i < count; i++) {
-                        results[i] = data.getClipData()
-                                .getItemAt(i).getUri();
+                        results[i] = data.getClipData().getItemAt(i).getUri();
                     }
                 } else if (data.getData() != null) {
-                    results = new Uri[] { data.getData() };
+                    results = new Uri[]{data.getData()};
                 }
             }
-
             fileCallback.onReceiveValue(results);
             fileCallback = null;
         }
     }
 
     @Override
-    protected void onSaveInstanceState(Bundle outState) {
+    public void onSaveInstanceState(Bundle outState) {
         super.onSaveInstanceState(outState);
-
-        if (webView != null) {
-            webView.saveState(outState);
-        }
+        if (webView != null) webView.saveState(outState);
     }
 
     @Override
     public void onBackPressed() {
+        if (customView != null) {
+            hideCustomView();
+            return;
+        }
         if (webView != null && webView.canGoBack()) {
             webView.goBack();
         } else {
@@ -600,15 +841,15 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        if (mediaObserver != null) {
+            getContentResolver().unregisterContentObserver(mediaObserver);
+        }
+        mainHandler.removeCallbacks(refreshRunnable);
         if (fileCallback != null) {
             fileCallback.onReceiveValue(null);
             fileCallback = null;
         }
-
-        if (webView != null) {
-            webView.destroy();
-        }
-
+        if (webView != null) webView.destroy();
         super.onDestroy();
     }
 }

@@ -10,6 +10,7 @@ from urllib.parse import quote
 
 import requests
 from fastapi import FastAPI, UploadFile, File, Form, Request
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import (
     FileResponse, JSONResponse, StreamingResponse, Response
 )
@@ -48,6 +49,14 @@ MAX_BYTES = 200 * 1024 * 1024
 IA_OK = bool(IA_KEY and IA_SECRET)
 
 app = FastAPI(title="Aperture")
+
+# Allow the native Android shell (https://aperture.local) to call the cloud API.
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["https://aperture.local"],
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
 
 
 # ---------------------------------------------------------

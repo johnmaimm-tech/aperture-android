@@ -1,7 +1,7 @@
 (() => {
   "use strict";
 
-  const API = "";
+  const API = window.ApertureMedia ? "https://aperture-szlu.onrender.com" : "";
   const $ = (id) => document.getElementById(id);
 
   function notify(message) {
