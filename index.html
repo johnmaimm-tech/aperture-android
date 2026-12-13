@@ -4767,23 +4767,34 @@ if(_am&&!window._p31AM){
 
 <script>
 (function(){
-if(window._apPhase32b)return;window._apPhase32b=true;
+if(window._apPhase32c)return;window._apPhase32c=true;
 window._apSelIds=[];
+function apS(){try{if(typeof S!=='undefined')return S}catch(e){}return (typeof window!=='undefined'&&window.S)||null}
 function apKey(x){return String(x==null?'':x).replace(/^phone_/,'').toLowerCase()}
 function apSame(a,b){if(!a||!b)return false;if(a===b)return true;return a.length>b.length?a.indexOf(b)===a.length-b.length:b.indexOf(a)===b.length-a.length}
 function apResolveId(x){if(x&&typeof x==='object')return x.id!==undefined?x.id:(x.key!==undefined?x.key:null);return x}
+function apSelFromDom(){
+ var out=[];
+ try{var sel=document.querySelectorAll('.t.on');for(var i=0;i<sel.length;i++){var d=sel[i].getAttribute('data-id');if(d)out.push(d)}}catch(e){}
+ return out;
+}
 function apCollect(){
  var out=[],seen={};
  function add(L){if(!L||!L.length)return;for(var i=0;i<L.length;i++){var it=L[i];if(!it||it.id===undefined||it.id===null)continue;var k=apKey(it.id);if(seen[k])continue;seen[k]=1;out.push(it)}}
  add(window._apLocalMedia);
- try{add(window.S&&S.items)}catch(e){}
+ var s=apS();
+ try{add(s&&s.items)}catch(e){}
  try{if(window.ApertureMedia&&window.ApertureMedia.getMedia){add(JSON.parse(window.ApertureMedia.getMedia()||'[]'))}}catch(e){}
  return out;
 }
 window.apStrictUpload=function(ids){
  if(window._apUpBusy)return;
- var raw=(ids&&ids.length)?ids:((window._apSelIds&&window._apSelIds.length)?window._apSelIds:[]);
- if(!raw.length&&window.S&&S.sel){try{raw=[].concat(Array.from(S.sel))}catch(e){raw=[]}}
+ var raw=[];
+ function pushAll(x){if(!x||!x.length)return;for(var i=0;i<x.length;i++)raw.push(x[i])}
+ if(ids&&ids.length)pushAll(ids);
+ if(!raw.length&&window._apSelIds&&window._apSelIds.length)pushAll(window._apSelIds);
+ if(!raw.length){var s=apS();if(s&&s.sel){try{pushAll(Array.from(s.sel))}catch(e){}}}
+ if(!raw.length)pushAll(apSelFromDom());
  if(!raw.length){try{toast('Select photos to upload','warn')}catch(e){}return}
  var L=apCollect(),byId={},keys=[];
  for(var i=0;i<L.length;i++){var k=apKey(L[i].id);byId[k]=L[i];keys.push(k)}
@@ -4795,7 +4806,6 @@ window.apStrictUpload=function(ids){
  }
  if(!items.length){
   try{toast('Using standard uploader')}catch(e){}
-  window._apUpBusy=false;
   try{if(window._apUploadOrig)window._apUploadOrig(raw)}catch(e){}
   return;
  }
@@ -4811,8 +4821,9 @@ window.apStrictUpload=function(ids){
   var label=fail?(ok+' uploaded, '+fail+' failed'+(errors.length?(' - '+errors[0]):'')):('Uploaded '+ok+' to Internet Archive');
   if(haveProg){try{prog.done(label)}catch(e){}}
   else{try{hideProgress()}catch(e){};try{toast(label,fail?'bad':'')}catch(e){}}
-  try{if(window.S&&S.tab==='cloud'){if(typeof window.cloudTab==='function')window.cloudTab();else if(typeof window.iaCloudTab==='function')window.iaCloudTab();}}catch(e){}
-  try{if(window.S){if(S.sel&&S.sel.clear)S.sel.clear();S.selMode=false}if(typeof paint==='function')paint();if(typeof selBar==='function')selBar()}catch(e){}
+  var s=apS();
+  try{if(s&&s.tab==='cloud'){if(typeof window.cloudTab==='function')window.cloudTab();else if(typeof window.iaCloudTab==='function')window.iaCloudTab();}}catch(e){}
+  try{if(s){if(s.sel&&s.sel.clear)s.sel.clear();s.selMode=false}if(typeof paint==='function')paint();if(typeof selBar==='function')selBar()}catch(e){}
  }
  function step(i){
   if(i>=items.length){finish();return}
@@ -4840,13 +4851,26 @@ window.apStrictUpload=function(ids){
 document.addEventListener('click',function(e){
  var t=e.target;var b=(t&&t.closest)?t.closest('[data-act="upload"]'):null;
  if(!b)return;
- try{window._apSelIds=(window.S&&S.sel)?[].concat(Array.from(S.sel)):[]}catch(err){window._apSelIds=[]}
+ var tmp=[];
+ var s=apS();
+ if(s&&s.sel){try{var a=Array.from(s.sel);for(var i=0;i<a.length;i++)tmp.push(a[i])}catch(e){}}
+ if(!tmp.length)tmp=apSelFromDom();
+ window._apSelIds=tmp;
  e.preventDefault();e.stopPropagation();
  setTimeout(function(){try{window.apStrictUpload(window._apSelIds)}catch(err){}},0);
 },true);
 try{
  window._apUploadOrig=window.uploadSelectedCloud;
- window.uploadSelectedCloud=function(ids){try{window._apSelIds=(ids&&ids.length)?ids:(window.S&&S.sel?[].concat(Array.from(S.sel)):[])}catch(e){}return window.apStrictUpload(ids)};
+ window.uploadSelectedCloud=function(ids){
+  try{
+   var tmp=[];
+   if(ids&&ids.length){for(var i=0;i<ids.length;i++)tmp.push(ids[i])}
+   if(!tmp.length){var s=apS();if(s&&s.sel){try{var a=Array.from(s.sel);for(var i2=0;i2<a.length;i2++)tmp.push(a[i2])}catch(e){}}}
+   if(!tmp.length)tmp=apSelFromDom();
+   window._apSelIds=tmp;
+  }catch(e){}
+  return window.apStrictUpload(ids);
+ };
  window.uploadOne=window.apStrictUpload;
  window.uploadLocalKeys=window.apStrictUpload;
  if(typeof window.pump==='function')window.pump=function(){};
