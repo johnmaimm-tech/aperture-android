@@ -959,85 +959,41 @@ public class MainActivity extends Activity {
         iaListStateStr = "running";
         final String auth = "LOW " + BuildConfig.IA_ACCESS + ":" + BuildConfig.IA_SECRET;
         new Thread(() -> {
-            JSONArray items = new JSONArray();
+            final java.util.List<JSONObject> collected =
+                    java.util.Collections.synchronizedList(new java.util.ArrayList<JSONObject>());
             try {
                 HttpURLConnection root = iaConn("GET", "https://s3.us.archive.org/", auth, null);
                 String xml = iaRead(root.getInputStream());
-                java.util.List<String> buckets = new java.util.ArrayList<>();
+                final java.util.List<String> bl = new java.util.ArrayList<>();
                 java.util.regex.Matcher bm = java.util.regex.Pattern.compile("<Name>(.*?)</Name>").matcher(xml);
-                while (bm.find()) buckets.add(iaXmlUnescape(bm.group(1)));
-                int idx = 0;
-                for (String b : buckets) {
-                    try {
-                        HttpURLConnection c = iaConn("GET", "https://s3.us.archive.org/" + b, auth, null);
-                        String bx = iaRead(c.getInputStream());
-                        String[] chunks = bx.split("<Contents>");
-                        for (int ci = 1; ci < chunks.length; ci++) {
-                            String ch = chunks[ci];
-                            String key = iaXmlUnescape(iaGrab(ch, "<Key>", "</Key>"));
-                            String sizeS = iaGrab(ch, "<Size>", "</Size>");
-                            String lm = iaGrab(ch, "<LastModified>", "</LastModified>");
-                            if (key.isEmpty()) continue;
-                            String low = key.toLowerCase();
-                            if (low.endsWith("_meta.xml") || low.endsWith("_files.xml") || low.endsWith(".torrent")
-                                    || low.endsWith(".sqlite") || low.contains("__ia_thumb") || low.endsWith("_thumb.jpg")) continue;
-                            long size = 0;
-                            try { size = Long.parseLong(sizeS); } catch (Exception ig) {}
-                            JSONObject it = new JSONObject();
-                            it.put("id", idx++);
-                            it.put("ia_id", b);
-                            it.put("ia_path", key);
-                            it.put("name", key.substring(key.lastIndexOf('/') + 1));
-                            it.put("size", size);
-                            it.put("kind", low.matches(".*\\.(mp4|mov|mkv|webm|3gp)$") ? "video" : "image");
-                            it.put("taken_at", iaParseIso(lm));
-                            it.put("storage_state", "cloud");
-                            it.put("cloud_folder", key.contains("/") ? key.substring(0, key.lastIndexOf('/')) : "");
-                            it.put("full_url", "https://archive.org/download/" + b + "/" + key.replace(" ", "%20"));
-                            it.put("thumb_url", "https://archive.org/download/" + b + "/" + key.replace(" ", "%20"));
-                            items.put(it);
-                        }
-                    } catch (Exception ignored) {}
-                }
-                if (items.length() == 0) {
-                    try {
-                        HttpURLConnection s2 = iaConn("GET",
-                                "https://archive.org/advancedsearch.php?q=identifier%3Aaperture-*&fl%5B%5D=identifier&rows=500&output=json",
-                                null, null);
-                        JSONObject resp2 = new JSONObject(iaRead(s2.getInputStream())).optJSONObject("response");
-                        JSONArray docs2 = resp2 == null ? new JSONArray() : resp2.optJSONArray("docs");
-                        if (docs2 == null) docs2 = new JSONArray();
-                        for (int i2 = 0; i2 < docs2.length(); i2++) {
-                            String id2 = docs2.optJSONObject(i2).optString("identifier", "");
-                            if (!id2.matches("aperture-[0-9a-f]{8,24}")) continue;
+                while (bm.find()) bl.add(iaXmlUnescape(bm.group(1)));
+                Thread[] ws = new Thread[Math.min(4, Math.max(1, bl.size()))];
+                final java.util.concurrent.atomic.AtomicInteger cur =
+                        new java.util.concurrent.atomic.AtomicInteger(0);
+                for (int w = 0; w < ws.length; w++) {
+                    ws[w] = new Thread(() -> {
+                        int ix;
+                        while ((ix = cur.getAndIncrement()) < bl.size()) {
+                            String b = bl.get(ix);
                             try {
-                                HttpURLConnection m2 = iaConn("GET", "https://archive.org/metadata/" + id2, null, null);
-                                JSONObject meta2 = new JSONObject(iaRead(m2.getInputStream()));
-                                JSONArray files2 = meta2.optJSONArray("files");
-                                if (files2 == null) continue;
-                                for (int f2 = 0; f2 < files2.length(); f2++) {
-                                    JSONObject fo2 = files2.optJSONObject(f2);
-                                    String name2 = fo2.optString("name", "");
-                                    String fmt2 = fo2.optString("format", "");
-                                    if (name2.isEmpty() || fmt2.contains("Metadata") || fmt2.contains("BitTorrent")
-                                            || fmt2.contains("Thumb") || name2.endsWith("_meta.xml") || name2.endsWith("_files.xml")) continue;
-                                    JSONObject it2 = new JSONObject();
-                                    it2.put("id", idx++);
-                                    it2.put("ia_id", id2);
-                                    it2.put("ia_path", name2);
-                                    it2.put("name", name2.substring(name2.lastIndexOf('/') + 1));
-                                    it2.put("size", fo2.optLong("size", 0));
-                                    it2.put("kind", name2.toLowerCase().matches(".*\\.(mp4|mov|mkv|webm|3gp)$") ? "video" : "image");
-                                    it2.put("taken_at", fo2.optLong("mtime", System.currentTimeMillis() / 1000));
-                                    it2.put("storage_state", "cloud");
-                                    it2.put("cloud_folder", name2.contains("/") ? name2.substring(0, name2.lastIndexOf('/')) : "");
-                                    it2.put("full_url", "https://archive.org/download/" + id2 + "/" + name2.replace(" ", "%20"));
-                                    it2.put("thumb_url", "https://archive.org/download/" + id2 + "/" + name2.replace(" ", "%20"));
-                                    items.put(it2);
+                                HttpURLConnection c = iaConn("GET", "https://s3.us.archive.org/" + b, auth, null);
+                                String bx = iaRead(c.getInputStream());
+                                String[] chunks = bx.split("<Contents>");
+                                for (int ci = 1; ci < chunks.length; ci++) {
+                                    JSONObject it = iaParseContent(chunks[ci], b);
+                                    if (it != null) collected.add(it);
                                 }
                             } catch (Exception ignored) {}
                         }
-                    } catch (Exception ignored) {}
+                    });
+                    ws[w].start();
+                }
+                for (Thread w : ws) { try { w.join(); } catch (Exception ig) {} }
+                if (collected.isEmpty()) iaFallbackSearch(collected);
+                JSONArray items = new JSONArray();
+                int idx = 0;
+                synchronized (collected) {
+                    for (JSONObject it : collected) { it.put("id", idx++); items.put(it); }
                 }
                 iaListJson = items.toString();
                 iaListStateStr = "done";
@@ -1045,6 +1001,71 @@ public class MainActivity extends Activity {
                 iaListStateStr = "error";
             }
         }).start();
+    }
+
+    private JSONObject iaParseContent(String ch, String b) {
+        try {
+            String key = iaXmlUnescape(iaGrab(ch, "<Key>", "</Key>"));
+            String sizeS = iaGrab(ch, "<Size>", "</Size>");
+            String lm = iaGrab(ch, "<LastModified>", "</LastModified>");
+            if (key.isEmpty()) return null;
+            String low = key.toLowerCase();
+            if (low.endsWith("_meta.xml") || low.endsWith("_files.xml") || low.endsWith(".torrent")
+                    || low.endsWith(".sqlite") || low.contains("__ia_thumb") || low.endsWith("_thumb.jpg")) return null;
+            long size = 0; try { size = Long.parseLong(sizeS); } catch (Exception ig) {}
+            JSONObject it = new JSONObject();
+            it.put("ia_id", b);
+            it.put("ia_path", key);
+            it.put("name", key.substring(key.lastIndexOf('/') + 1));
+            it.put("size", size);
+            it.put("kind", low.matches(".*\\.(mp4|mov|mkv|webm|3gp)$") ? "video" : "image");
+            it.put("taken_at", iaParseIso(lm));
+            it.put("storage_state", "cloud");
+            it.put("cloud_folder", key.contains("/") ? key.substring(0, key.lastIndexOf('/')) : "");
+            it.put("full_url", "https://archive.org/download/" + b + "/" + key.replace(" ", "%20"));
+            it.put("thumb_url", "https://archive.org/download/" + b + "/" + key.replace(" ", "%20"));
+            return it;
+        } catch (Exception e) { return null; }
+    }
+
+    private void iaFallbackSearch(java.util.List<JSONObject> collected) {
+        try {
+            HttpURLConnection s2 = iaConn("GET",
+                    "https://archive.org/advancedsearch.php?q=identifier%3Aaperture-*&fl%5B%5D=identifier&rows=500&output=json",
+                    null, null);
+            JSONObject resp2 = new JSONObject(iaRead(s2.getInputStream())).optJSONObject("response");
+            JSONArray docs2 = resp2 == null ? new JSONArray() : resp2.optJSONArray("docs");
+            if (docs2 == null) docs2 = new JSONArray();
+            for (int i2 = 0; i2 < docs2.length(); i2++) {
+                String id2 = docs2.optJSONObject(i2).optString("identifier", "");
+                if (!id2.matches("aperture-[0-9a-f]{8,24}")) continue;
+                try {
+                    HttpURLConnection m2 = iaConn("GET", "https://archive.org/metadata/" + id2, null, null);
+                    JSONObject meta2 = new JSONObject(iaRead(m2.getInputStream()));
+                    JSONArray files2 = meta2.optJSONArray("files");
+                    if (files2 == null) continue;
+                    for (int f2 = 0; f2 < files2.length(); f2++) {
+                        JSONObject fo2 = files2.optJSONObject(f2);
+                        String name2 = fo2.optString("name", "");
+                        String fmt2 = fo2.optString("format", "");
+                        if (name2.isEmpty() || fmt2.contains("Metadata") || fmt2.contains("BitTorrent")
+                                || fmt2.contains("Thumb") || name2.endsWith("_meta.xml") || name2.endsWith("_files.xml")) continue;
+                        JSONObject it = new JSONObject();
+                        it.put("ia_id", id2);
+                        it.put("ia_path", name2);
+                        it.put("name", name2.substring(name2.lastIndexOf('/') + 1));
+                        it.put("size", fo2.optLong("size", 0));
+                        it.put("kind", name2.toLowerCase().matches(".*\\.(mp4|mov|mkv|webm|3gp)$") ? "video" : "image");
+                        it.put("taken_at", fo2.optLong("mtime", System.currentTimeMillis() / 1000));
+                        it.put("storage_state", "cloud");
+                        it.put("cloud_folder", name2.contains("/") ? name2.substring(0, name2.lastIndexOf('/')) : "");
+                        it.put("full_url", "https://archive.org/download/" + id2 + "/" + name2.replace(" ", "%20"));
+                        it.put("thumb_url", "https://archive.org/download/" + id2 + "/" + name2.replace(" ", "%20"));
+                        collected.add(it);
+                    }
+                } catch (Exception ignored) {}
+            }
+        } catch (Exception ignored) {}
     }
 
     private void iaUploadDo(final String key, final String name, final String auth) {
@@ -1081,6 +1102,56 @@ public class MainActivity extends Activity {
             } catch (Exception e) {
                 iaUpJson = "{\"status\":\"Failed\",\"percent\":0,\"msg\":\""
                         + String.valueOf(e.getMessage()).replace("\"", "'") + "\"}";
+            }
+        }).start();
+    }
+
+    private volatile String iaDlJson = "{\"status\":\"Idle\"}";
+
+    private void iaForgetDo(final String iaId, final String path) {
+        try {
+            JSONArray arr = new JSONArray(iaListJson);
+            JSONArray keep = new JSONArray();
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject o = arr.optJSONObject(i);
+                if (o == null) continue;
+                if (iaId.equals(o.optString("ia_id")) && path.equals(o.optString("ia_path"))) continue;
+                keep.put(o);
+            }
+            for (int i = 0; i < keep.length(); i++) keep.optJSONObject(i).put("id", i);
+            iaListJson = keep.toString();
+        } catch (Exception ignored) {}
+    }
+
+    private void iaDownloadGallery(final String url, final String name, final String mime) {
+        iaDlJson = "{\"status\":\"Downloading\"}";
+        final boolean video = mime != null && mime.startsWith("video");
+        new Thread(() -> {
+            try {
+                HttpURLConnection c = iaConn("GET", url, null, null);
+                InputStream in = c.getInputStream();
+                ContentValues values = new ContentValues();
+                values.put(MediaStore.MediaColumns.DISPLAY_NAME, name);
+                values.put(MediaStore.MediaColumns.MIME_TYPE, mime == null ? "application/octet-stream" : mime);
+                if (Build.VERSION.SDK_INT >= 29) {
+                    values.put(MediaStore.MediaColumns.RELATIVE_PATH,
+                            (video ? Environment.DIRECTORY_MOVIES : Environment.DIRECTORY_PICTURES) + "/Aperture");
+                    values.put(MediaStore.MediaColumns.IS_PENDING, 1);
+                }
+                Uri dest = getContentResolver().insert(
+                        video ? MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+                              : MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values);
+                if (dest == null) throw new Exception("insert failed");
+                OutputStream out = getContentResolver().openOutputStream(dest);
+                copy(in, out);
+                out.close(); in.close();
+                if (Build.VERSION.SDK_INT >= 29) {
+                    values.clear(); values.put(MediaStore.MediaColumns.IS_PENDING, 0);
+                    getContentResolver().update(dest, values, null, null);
+                }
+                iaDlJson = "{\"status\":\"Completed\"}";
+            } catch (Exception e) {
+                iaDlJson = "{\"status\":\"Failed\"}";
             }
         }).start();
     }
@@ -1268,6 +1339,26 @@ public class MainActivity extends Activity {
             ((DownloadManager) getSystemService(Context.DOWNLOAD_SERVICE)).enqueue(r);
             toast("Download started");
         }
+
+        @JavascriptInterface
+        public void iaForget(String iaId, String path) { iaForgetDo(iaId, path); }
+
+        @JavascriptInterface
+        public void iaDownloadToGallery(String id, String path, String name, String kind) {
+            String low = name == null ? "" : name.toLowerCase();
+            String mime = low.endsWith(".png") ? "image/png"
+                    : low.endsWith(".webp") ? "image/webp"
+                    : low.endsWith(".gif") ? "image/gif"
+                    : low.endsWith(".mp4") ? "video/mp4"
+                    : low.endsWith(".mov") ? "video/quicktime"
+                    : low.endsWith(".mkv") ? "video/x-matroska"
+                    : low.endsWith(".webm") ? "video/webm"
+                    : "image/jpeg";
+            iaDownloadGallery("https://archive.org/download/" + id + "/" + String.valueOf(path).replace(" ", "%20"), name, mime);
+        }
+
+        @JavascriptInterface
+        public String iaDownloadStatus() { return iaDlJson; }
 
         @JavascriptInterface
         public void refresh() {
