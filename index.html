@@ -3883,4 +3883,170 @@ window.cloudDownload=function(ids){
 })();
 </script>
 
+<script>
+(function(){
+if(window._apPhase24)return;window._apPhase24=true;
+var CLOUD=[],SYN=[],CL=[],VIEW='root';
+var PEND={rm:new Map(),add:new Map(),hide:new Map()};
+function nk(n){return String(n).toLowerCase()}
+function now(){return Date.now()}
+function freshLocal(){var L=[];try{L=JSON.parse(window.ApertureMedia.getMedia()||'[]')}catch(e){}
+ var m=new Map();L.forEach(function(it){var k=nk(it.name);if(!m.has(k))m.set(k,it)});return m}
+function loadCloud(){var a=[];try{a=JSON.parse(window.ApertureMedia.iaList()||'[]')}catch(e){}
+ var seen=new Set();CLOUD=[];
+ a.forEach(function(it){var k=nk(it.name);if(seen.has(k))return;seen.add(k);var o={};for(var x in it)o[x]=it[x];CLOUD.push(o)});}
+function recompute(){
+ var lm=freshLocal();
+ PEND.rm.forEach(function(t,k){lm.delete(k)});
+ PEND.add.forEach(function(v,k){if(!lm.has(k))lm.set(k,v.val)});
+ var out=[];var have=new Set();
+ CLOUD.forEach(function(it){var k=nk(it.name);if(PEND.hide.has(k))return;have.add(k);
+  var loc=lm.get(k);it.storage_state=loc?'both':'cloud';it.local_id=loc?loc.id:null;out.push(it)});
+ SYN.forEach(function(s){var k=nk(s.name);if(have.has(k)||PEND.hide.has(k))return;have.add(k);
+  out.push({ia_id:'',ia_path:'',name:s.name,size:s.size,kind:s.kind,storage_state:'both',local_id:s.local_id,thumb_url:s.thumb_url,synthetic:true,pending:true})});
+ out.forEach(function(o,i){o.id=i});
+ CL=out;
+}
+function subset(sec){return CL.filter(function(x){return x.storage_state===sec})}
+function render(){
+ var body=$('body');
+ if(VIEW==='root'){
+  var both=subset('both'),cloud=subset('cloud');
+  body.innerHTML='<div style="padding:10px 2px;display:flex;flex-direction:column;gap:10px"><div class="cards">'+
+   '<button class="card" data-sec="both"><div class="ico">'+svg('i-phone')+'</div><div class="m"><b>Phone and Cloud</b><small>On your phone and online</small></div><span class="n">'+both.length+'</span></button>'+
+   '<button class="card" data-sec="cloud"><div class="ico">'+svg('i-cloud')+'</div><div class="m"><b>Cloud only</b><small>Stored online</small></div><span class="n">'+cloud.length+'</span></button>'+
+   '</div><div style="font-size:12px;color:var(--dim);padding:2px">Open a location to browse its files.</div></div>';
+  body.querySelectorAll('[data-sec]').forEach(function(b){b.onclick=function(){VIEW=b.dataset.sec;render()}});
+  BACK=function(){go('photos',{view:'all',label:'All photos'})};
+ }else{
+  var items=subset(VIEW);window.cloudItems=items;S.items=items;
+  if(!items.length){body.innerHTML='<div class="empty"><div class="big">'+svg('i-cloud')+'</div><b>Nothing here</b></div>';BACK=function(){VIEW='root';render()};return}
+  var h='<div class="apcrumb"><button class="chipbtn" id="cBack">'+svg('i-back')+'</button><b>'+(VIEW==='both'?'Phone and Cloud':'Cloud only')+'</b></div><div class="grid" id="cloudGrid">';
+  items.forEach(function(it,i){h+='<button class="t" data-id="'+it.id+'" data-n="'+i+'">'+(it.kind==='video'?'<span class="play"><i>'+svg('i-play')+'</i></span>':'')+'<img loading="lazy" src="'+it.thumb_url+'" alt="'+esc(it.name)+'">'+(it.pending?'<span class="badges"><span class="badge v">uploading</span></span>':'')+'<span class="pick">'+svg('i-check')+'</span></button>'});
+  h+='</div>';body.innerHTML=h;
+  $('cBack').onclick=function(){VIEW='root';render()};
+  BACK=function(){VIEW='root';render()};
+ }
+}
+function sync(){window.ApertureMedia.iaRefresh();(function poll(){var s='';try{s=window.ApertureMedia.iaListState()}catch(e){}if(s==='running'){setTimeout(poll,600);return}if(S.tab==='cloud'){loadCloud();recompute();render()}})()}
+function verify(){
+ if(S.tab!=='cloud')return;
+ var t=now();var changed=false;var warn='';
+ loadCloud();var lm=freshLocal();
+ PEND.rm.forEach(function(ts,k){if(t-ts>5000){if(lm.has(k)){warn='A delete-from-phone did not complete; the file is back in Phone and Cloud';}PEND.rm.delete(k);changed=true}});
+ PEND.add.forEach(function(o,ts){/* map stores {ts,val} */});
+ PEND.add.forEach(function(o,k){if(t-o.ts>5000){if(!lm.has(k)){warn='A restore did not complete; the file returned to Cloud only';}PEND.add.delete(k);changed=true}});
+ PEND.hide.forEach(function(ts,k){if(t-ts>5000){if(CLOUD.some(function(c){return nk(c.name)===k})){warn='An Archive delete did not complete; the file is still online';}PEND.hide.delete(k);changed=true}});
+ SYN=SYN.filter(function(s){return !CLOUD.some(function(c){return nk(c.name)===nk(s.name)})});
+ if(changed){recompute();render();if(warn)toast(warn,'warn')}
+}
+setInterval(verify,5000);
+function cloudTab24(){
+ var head=$('head'),body=$('body');
+ if(!window.ApertureMedia){head.innerHTML='';body.innerHTML='<div class="empty"><div class="big">'+svg('i-cloud')+'</div><b>Direct Archive needs the Android app</b></div>';return}
+ VIEW='root';
+ head.innerHTML='<div id="iaBar"><button class="chipbtn p" id="iaSync">'+svg('i-refresh')+'Refresh</button><span id="iaMsg" style="font-size:11.5px;color:var(--dim);flex:1">Internet Archive</span></div>';
+ $('iaSync').onclick=function(){sync()};
+ loadCloud();
+ if(CLOUD.length){recompute();render();sync();}
+ else{body.innerHTML=skels(8);window.ApertureMedia.iaRefresh();(function poll(){var s='';try{s=window.ApertureMedia.iaListState()}catch(e){}if(s==='running'){setTimeout(poll,500);return}loadCloud();recompute();render()})()}
+}
+window.cloudTab=cloudTab24;
+var UQ=[],UB=false;
+function pump(){
+ if(!UQ.length){UB=false;return}
+ UB=true;var j=UQ.shift();
+ prog.start(1,'Uploading to Internet Archive');prog.item(j.name);
+ window.ApertureMedia.iaUpload(j.key,j.name,'','');
+ var seen=false;
+ (function poll(){var p={};try{p=JSON.parse(window.ApertureMedia.iaUploadStatus()||'{}')}catch(e){}
+  if(p.status==='Uploading')seen=true;
+  showProgress('Uploading to Internet Archive',p.percent||0,j.name+' · '+(p.status||''));
+  if(seen&&p.status==='Completed'){prog.ok();prog.done(j.name+' uploaded');toast(j.name+' uploaded to Internet Archive');sync();pump();return}
+  if(p.status==='Failed'){prog.fail(j.name,p.msg||'failed');prog.done('Upload failed');toast(j.name+' upload failed — file was NOT added to Archive','bad');SYN=SYN.filter(function(s){return s.name!==j.name});recompute();render();pump();return}
+  setTimeout(poll,700)})();
+}
+window.uploadSelectedCloud=function(ids){
+ var local=(ids||[]).filter(function(x){return String(x).indexOf('phone_')===0});
+ if(!local.length){toast('Select phone photos to upload','warn');return}
+ var lm=freshLocal();var added=0;
+ local.forEach(function(pid){
+  var found=null;lm.forEach(function(v){if(String(v.id)===String(pid))found=v});
+  if(!found)return;
+  SYN.push({name:found.name,size:found.size||0,kind:found.kind||'image',local_id:found.id,thumb_url:found.thumb_url||''});
+  UQ.push({key:String(pid).replace(/^phone_/,''),name:found.name});added++;
+ });
+ S.sel.clear();S.selMode=false;paint();selBar();
+ recompute();render();
+ if(added)toast('Uploading '+added+' file(s)… they stay marked uploading until Archive confirms');
+ if(!UB)pump();
+};
+window.cloudDeletePhone=function(ids){
+ var items=(ids||[]).map(function(id){return CL.find(function(x){return x.id===id})}).filter(Boolean);
+ var pend=items.filter(function(it){return it.pending});
+ if(pend.length){toast('Wait for upload to finish before removing from phone','warn');items=items.filter(function(it){return !it.pending})}
+ var keys=items.map(function(it){return String(it.local_id||'').replace(/^phone_/,'')}).filter(Boolean);
+ if(!keys.length)return;
+ prog.start(keys.length,'Removing from phone');
+ try{window.ApertureMedia.deleteMedia(JSON.stringify(keys))}catch(e){prog.done('Failed');toast('Could not remove from phone','bad');return}
+ items.forEach(function(it){PEND.rm.set(nk(it.name),now());prog.item(it.name);prog.ok()});
+ try{window.ApertureMedia.refresh()}catch(e){}
+ S.sel.clear();S.selMode=false;paint();selBar();
+ recompute();render();prog.done('Removed from phone');
+ toast('Removed from phone; now in Cloud only');
+};
+window.cloudDeleteCloud=function(ids){
+ var items=(ids||[]).map(function(id){return CL.find(function(x){return x.id===id})}).filter(Boolean);
+ if(!items.length)return;
+ if(!confirm('Delete '+items.length+' file(s) from Internet Archive? They will disappear everywhere.'))return;
+ S.sel.clear();S.selMode=false;paint();selBar();
+ prog.start(items.length,'Deleting from Internet Archive');
+ (async function(){
+  var okc=0;
+  for(var i=0;i<items.length;i++){
+   var it=items[i];prog.item(it.name);
+   if(it.synthetic){SYN=SYN.filter(function(s){return s.name!==it.name});prog.ok();okc++;continue}
+   window.ApertureMedia.iaDeleteTracked(it.ia_id,it.ia_path,'','');
+   var ok=false;
+   for(var t=0;t<120;t++){await new Promise(function(r){setTimeout(r,400)});
+    var s={};try{s=JSON.parse(window.ApertureMedia.iaDeleteStatus()||'{}')}catch(e){}
+    if(s.status==='Deleted'){ok=true;break}
+    if(s.status==='Failed'){break}
+   }
+   if(ok){try{window.ApertureMedia.iaForget(it.ia_id,it.ia_path)}catch(e){}
+    PEND.hide.set(nk(it.name),now());CLOUD=CLOUD.filter(function(c){return c!==it});prog.ok();okc++}
+   else{prog.fail(it.name,'Archive refused delete');toast('Archive refused to delete '+it.name+' — it is still online','bad')}
+  }
+  prog.done(okc+' deleted from Archive');
+  if(okc)toast('Deleted '+okc+' from Internet Archive');
+  recompute();render();sync();
+ })();
+};
+window.cloudDownload=function(ids){
+ var items=(ids||[]).map(function(id){return CL.find(function(x){return x.id===id})}).filter(Boolean);
+ if(!items.length)return;
+ S.sel.clear();S.selMode=false;paint();selBar();
+ prog.start(items.length,'Restoring to phone');
+ (async function(){
+  for(var i=0;i<items.length;i++){
+   var it=items[i];prog.item(it.name);
+   var lm=freshLocal();
+   if(lm.has(nk(it.name))){prog.ok();toast(it.name+' already on phone');continue}
+   window.ApertureMedia.iaDownloadToGallery(it.ia_id,it.ia_path,it.name,it.kind);
+   var ok=false;
+   for(var t=0;t<300;t++){await new Promise(function(r){setTimeout(r,400)});
+    var s={};try{s=JSON.parse(window.ApertureMedia.iaDownloadStatus()||'{}')}catch(e){}
+    if(s.status==='Completed'){ok=true;break}
+    if(s.status==='Failed'){break}
+   }
+   if(ok){PEND.add.set(nk(it.name),{ts:now(),val:{id:'restore_'+it.id,name:it.name,kind:it.kind,size:it.size,thumb_url:it.thumb_url}});prog.ok();toast(it.name+' restored to Phone and Cloud')}
+   else{prog.fail(it.name,'restore failed');toast('Could not restore '+it.name,'bad')}
+  }
+  prog.done('Restore finished');
+  recompute();render();
+ })();
+};
+})();
+</script>
+
 </body></html>
