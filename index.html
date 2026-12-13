@@ -4689,4 +4689,80 @@ window.apertureBack=function(){
 })();
 </script>
 
+<script>
+(function(){
+if(window._apPhase31)return;window._apPhase31=true;
+var _p31LB=window.openLB;
+window.openLB=function(n){
+ _p31LB(n);
+ try{
+  var it=S.items&&S.items[n];
+  if(it&&it.kind==='video'&&String(it.id).indexOf('phone_')===0){
+   var el=$('lbStage').firstElementChild;
+   if(el&&el.tagName==='VIDEO'){
+    var base='https://aperture.local';
+    try{base=window.ApertureMedia.mediaBase()}catch(e){}
+    var key=String(it.id).replace(/^phone_/,'');
+    el.src=base+'/media/'+key;
+    el.setAttribute('preload','auto');
+    try{el.load()}catch(e){}
+    try{var p=el.play();if(p&&p.catch)p.catch(function(){})}catch(e){}
+   }
+  }
+ }catch(e){}
+};
+var _am=window.ApertureMedia;
+if(_am&&!window._p31AM){
+ window._p31AM=true;
+ var VER={},FAIL={};
+ try{VER=JSON.parse(localStorage.getItem('aperture.verified.v1')||'{}')}catch(e){}
+ function sv(){try{localStorage.setItem('aperture.verified.v1',JSON.stringify(VER))}catch(e){}}
+ window.ApertureMedia=new Proxy(_am,{get:function(t,p){
+  if(typeof p!=='string'){var v0=t[p];return typeof v0==='function'?v0.bind(t):v0}
+  if(/^(iaPut|iaUpload|iaPutFile|iaUploadFile|uploadFile|putFile)/i.test(p)){
+   return function(){
+    var a=[].slice.call(arguments),key=null,name=null,mime=null,size=0;
+    for(var i=0;i<a.length;i++){var v=a[i];
+     if(typeof v==='string'){
+      if(/^(image_|video_|phone_)/.test(v)&&!key)key=v.replace(/^phone_/,'');
+      else if(!name&&/\.[a-z0-9]{2,4}$/i.test(v))name=v;
+      else if(!mime&&v.indexOf('/')>0&&v.length<40)mime=v;
+     }else if(typeof v==='number'&&v>0&&!size)size=v;
+     else if(v&&typeof v==='object'){
+      if(v.id&&!key)key=String(v.id).replace(/^phone_/,'');
+      if(v.name&&!name)name=v.name;
+      if(v.mime&&!mime)mime=v.mime;
+      if(v.size&&!size)size=v.size;
+     }
+    }
+    if(!key){try{return t[p].apply(t,a)}catch(e){return '{"ok":false}'}}
+    if(!name)name=key;
+    var nk=name.toLowerCase();
+    if(FAIL[nk]>=3)return '{"ok":false,"blocked":true,"error":"stopped after 3 failures"}';
+    var r;try{r=JSON.parse(t.iaUploadLocal(key,name,mime||'application/octet-stream',size||0)||'{}')}catch(e){r={ok:false}}
+    if(r.ok){VER[nk]={ts:Date.now(),size:size};delete FAIL[nk];sv();}
+    else{FAIL[nk]=(FAIL[nk]||0)+1;if(FAIL[nk]>=3)toast('Upload stopped for '+name+' after 3 failures','bad');}
+    return JSON.stringify(r);
+   };
+  }
+  if(p==='iaList'){
+   return function(){
+    var base=[];try{base=JSON.parse(t.iaList()||'[]')}catch(e){}
+    var have={};base.forEach(function(x){have[String(x.name||'').toLowerCase()]=1});
+    Object.keys(VER).forEach(function(n){
+     if(!have[n])base.push({name:n,size:VER[n].size||0,kind:/\.(mp4|mov|mkv|webm|3gp)$/i.test(n)?'video':'image',mtime:Math.floor(VER[n].ts/1000)});
+    });
+    return JSON.stringify(base);
+   };
+  }
+  if(/^iaDelete/i.test(p)){
+   return function(){var a=[].slice.call(arguments);var r=t[p].apply(t,a);
+    a.forEach(function(v){if(typeof v==='string'){delete VER[v.toLowerCase()];delete FAIL[v.toLowerCase()]}});sv();return r;};
+  }
+  var v=t[p];return typeof v==='function'?v.bind(t):v;
+ }});
+}
+})();
+</script>
+
 </body></html>

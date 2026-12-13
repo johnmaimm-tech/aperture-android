@@ -922,50 +922,25 @@ public class MainActivity extends Activity {
         });
     }
 
-    private void ensureGeo() {
-        if (geoCities != null) return;
-        synchronized (placesLock) {
-            if (geoCities != null) return;
-            List<double[]> cities = new ArrayList<>();
-            List<String> names = new ArrayList<>();
-            try {
-                InputStream in = getAssets().open("geo/cities15000.txt.gz");
-                BufferedReader r = new BufferedReader(
-                        new InputStreamReader(new GZIPInputStream(in), "UTF-8"));
-                String line;
-                while ((line = r.readLine()) != null) {
-                    String[] f = line.split("\t");
-                    if (f.length < 15) continue;
-                    try {
-                        double lat = Double.parseDouble(f[4]);
-                        double lon = Double.parseDouble(f[5]);
-                        cities.add(new double[]{lat, lon});
-                        names.add(f[1] + "\t" + f[8]);
-                    } catch (Exception ignored) {
-                    }
-                }
-                r.close();
-            } catch (Exception ignored) {
-            }
-            geoNames = names;
-            Map<String, String> cm = new HashMap<>();
-            try {
-                InputStream in = getAssets().open("geo/countries.txt");
-                BufferedReader r = new BufferedReader(
-                        new InputStreamReader(in, "UTF-8"));
-                String line;
-                while ((line = r.readLine()) != null) {
-                    if (line.startsWith("#") || line.trim().isEmpty()) continue;
-                    String[] f = line.split("\t");
-                    if (f.length >= 5) cm.put(f[0].trim(), f[4].trim());
-                }
-                r.close();
-            } catch (Exception ignored) {
-            }
-            geoCountries = cm;
-            geoCities = cities;
+    private String nearestPlaceName(double lat, double lon) {
+        ensureGeo();
+        if (geoCities == null || geoCities.isEmpty()) return "";
+        int best = -1; double bestD = Double.MAX_VALUE;
+        for (int i = 0; i < geoCities.size(); i++) {
+            double[] p = geoCities.get(i);
+            double dx = p[0] - lat, dy = p[1] - lon;
+            double d = dx * dx + dy * dy;
+            if (d < bestD) { bestD = d; best = i; }
         }
+        if (best < 0) return "";
+        String[] parts = geoNames.get(best).split("\t");
+        String country = geoCountries != null && geoCountries.containsKey(parts[1])
+                ? geoCountries.get(parts[1]) : parts[1];
+        String label = parts[0] + ", " + country;
+        return bestD > 0.09 ? "Near " + label : label;
     }
+
+
 
     private String nearestPlaceName(double lat, double lon) {
         ensureGeo();
@@ -1316,6 +1291,125 @@ public class MainActivity extends Activity {
         }
     }
 
+
+    private java.net.ServerSocket mediaSocket;
+    private volatile int mediaPort = 0;
+    private String mediaBase() { return mediaPort > 0 ? "http://127.0.0.1:" + mediaPort : "https://aperture.local"; }
+    private void startMediaServer() {
+        try {
+            java.net.ServerSocket ss = null;
+            for (int p = 8765; p < 8785; p++) {
+                try { ss = new java.net.ServerSocket(p, 8, java.net.InetAddress.getByName("127.0.0.1")); break; }
+                catch (Exception ignored) {}
+            }
+            if (ss == null) return;
+            mediaSocket = ss; mediaPort = ss.getLocalPort();
+            Thread t = new Thread(() -> {
+                while (!ss.isClosed()) {
+                    try {
+                        final java.net.Socket cl = ss.accept();
+                        new Thread(() -> serveMediaClient(cl)).start();
+                    } catch (Exception e) { return; }
+                }
+            });
+            t.setDaemon(true); t.start();
+        } catch (Exception ignored) {}
+    }
+    private void serveMediaClient(java.net.Socket cl) {
+        try {
+            cl.setSoTimeout(20000);
+            java.io.BufferedReader in = new java.io.BufferedReader(new java.io.InputStreamReader(cl.getInputStream()));
+            String line = in.readLine(); if (line == null) { cl.close(); return; }
+            String[] parts = line.split(" ");
+            String method = parts[0]; String path = parts.length > 1 ? parts[1] : "/";
+            String range = null; String l;
+            while ((l = in.readLine()) != null && !l.isEmpty())
+                if (l.toLowerCase().startsWith("range:")) range = l.substring(6).trim();
+            java.io.OutputStream out = cl.getOutputStream();
+            String key = path.startsWith("/media/") ? path.substring(7) : null;
+            if (key == null) { out.write("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n".getBytes()); out.flush(); cl.close(); return; }
+            Uri uri = resolveUri(key);
+            if (uri == null) { out.write("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n".getBytes()); out.flush(); cl.close(); return; }
+            String mime = getContentResolver().getType(uri); if (mime == null) mime = "application/octet-stream";
+            long total = sizeOf(uri); if (total < 0) total = 0;
+            long start = 0, end = total > 0 ? total - 1 : 0; boolean partial = false;
+            if (range != null && range.startsWith("bytes=") && total > 0) {
+                try {
+                    String spec = range.substring(6); int dash = spec.indexOf('-');
+                    String a = spec.substring(0, dash).trim(), b = spec.substring(dash + 1).trim();
+                    if (!a.isEmpty()) start = Long.parseLong(a);
+                    if (!b.isEmpty()) end = Long.parseLong(b);
+                    if (start < 0) start = 0; if (end >= total) end = total - 1;
+                    if (start > end || start >= total) { start = 0; end = total - 1; }
+                    partial = true;
+                } catch (Exception ignored) {}
+            }
+            long len = total > 0 ? end - start + 1 : 0;
+            StringBuilder h = new StringBuilder();
+            h.append(partial ? "HTTP/1.1 206 Partial Content\r\n" : "HTTP/1.1 200 OK\r\n");
+            h.append("Content-Type: ").append(mime).append("\r\n");
+            h.append("Accept-Ranges: bytes\r\n");
+            h.append("Cache-Control: private, max-age=3600\r\n");
+            if (total > 0) h.append("Content-Length: ").append(len).append("\r\n");
+            if (partial) h.append("Content-Range: bytes ").append(start).append("-").append(end).append("/").append(total).append("\r\n");
+            h.append("Connection: close\r\n\r\n");
+            out.write(h.toString().getBytes());
+            if (!method.equalsIgnoreCase("HEAD")) {
+                InputStream body = getContentResolver().openInputStream(uri);
+                if (body != null) {
+                    long sk = start; byte[] buf = new byte[65536];
+                    while (sk > 0) { long s = body.skip(sk); if (s <= 0) { if (body.read() < 0) break; sk--; } else sk -= s; }
+                    long left = len > 0 ? len : Long.MAX_VALUE;
+                    int r;
+                    while (left > 0 && (r = body.read(buf, 0, (int) Math.min(buf.length, left))) > 0) { out.write(buf, 0, r); left -= r; }
+                    body.close();
+                }
+            }
+            out.flush(); cl.close();
+        } catch (Exception e) { try { cl.close(); } catch (Exception ignored) {} }
+    }
+    private String onlinePlaceName(double lat, double lon) {
+        try {
+            File cache = new File(getFilesDir(), "placecache.json");
+            JSONObject cj = new JSONObject();
+            if (cache.exists()) {
+                byte[] b = new byte[(int) cache.length()];
+                FileInputStream fi = new FileInputStream(cache); fi.read(b); fi.close();
+                cj = new JSONObject(new String(b, "UTF-8"));
+            }
+            String ck = String.format(java.util.Locale.US, "%.3f,%.3f", lat, lon);
+            if (cj.has(ck)) return cj.optString(ck, "");
+            String url = "https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=" + lat + "&lon=" + lon + "&zoom=10";
+            HttpURLConnection c = (HttpURLConnection) new java.net.URL(url).openConnection();
+            c.setConnectTimeout(3000); c.setReadTimeout(3000);
+            c.setRequestProperty("User-Agent", "ApertureGallery/1.5 (offline-first android gallery)");
+            InputStream is = c.getInputStream();
+            ByteArrayOutputStream bo = new ByteArrayOutputStream(); byte[] b = new byte[4096]; int r;
+            while ((r = is.read(b)) > 0) bo.write(b, 0, r); is.close();
+            JSONObject j = new JSONObject(bo.toString("UTF-8"));
+            JSONObject ad = j.optJSONObject("address");
+            String nm = "";
+            if (ad != null) {
+                String city = ad.optString("city", ad.optString("town", ad.optString("village", ad.optString("county", ""))));
+                String country = ad.optString("country", "");
+                nm = city.isEmpty() ? country : (country.isEmpty() ? city : city + ", " + country);
+            }
+            if (nm.isEmpty()) nm = j.optString("name", "");
+            cj.put(ck, nm);
+            FileOutputStream fo = new FileOutputStream(cache); fo.write(cj.toString().getBytes("UTF-8")); fo.close();
+            return nm;
+        } catch (Exception e) { return ""; }
+    }
+    private String sha1Prefix(String s) {
+        try {
+            java.security.MessageDigest md = java.security.MessageDigest.getInstance("SHA-1");
+            byte[] d = md.digest(s.getBytes("UTF-8"));
+            StringBuilder sb = new StringBuilder();
+            for (int i = 0; i < 6; i++) sb.append(String.format("%02x", d[i]));
+            return sb.toString();
+        } catch (Exception e) { return "aperture"; }
+    }
+
     private class MediaBridge {
 
         @JavascriptInterface
@@ -1368,7 +1462,11 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface
         public String placeName(double lat, double lon) {
-            try { return nearestPlaceName(lat, lon); } catch (Exception e) { return ""; }
+            try {
+                String nm = nearestPlaceName(lat, lon);
+                if (nm != null && !nm.isEmpty()) return nm;
+            } catch (Exception ignored) {}
+            try { return onlinePlaceName(lat, lon); } catch (Exception e) { return ""; }
         }
 
         @JavascriptInterface
@@ -1414,6 +1512,46 @@ public class MainActivity extends Activity {
                     startActivity(i);
                 } catch (Exception e) { toast("No player available"); }
             });
+        }
+
+
+        @JavascriptInterface
+        public String mediaBase() { return mediaBase(); }
+
+        @JavascriptInterface
+        public String iaUploadLocal(String key, String name, String mime, long size) {
+            int status = 0; String err = "";
+            for (int attempt = 0; attempt < 3; attempt++) {
+                try {
+                    Uri uri = resolveUri(key);
+                    if (uri == null) return "{\"ok\":false,\"error\":\"no media\"}";
+                    long total = size > 0 ? size : sizeOf(uri);
+                    String item = "aperture-" + sha1Prefix(BuildConfig.IA_ACCESS);
+                    String enc = java.net.URLEncoder.encode(name, "UTF-8").replace("+", "%20");
+                    java.net.URL u = new java.net.URL("https://s3.us.archive.org/" + item + "/" + enc);
+                    HttpURLConnection c = (HttpURLConnection) u.openConnection();
+                    c.setConnectTimeout(30000); c.setReadTimeout(120000);
+                    c.setDoOutput(true); c.setFixedLengthStreamingMode(total > 0 ? total : 0);
+                    c.setRequestMethod("PUT");
+                    c.setRequestProperty("Authorization", "LOW " + BuildConfig.IA_ACCESS + ":" + BuildConfig.IA_SECRET);
+                    c.setRequestProperty("Content-Type", mime == null ? "application/octet-stream" : mime);
+                    c.setRequestProperty("x-archive-queue-derive", "0");
+                    c.setRequestProperty("x-archive-size-hint", String.valueOf(total > 0 ? total : 0));
+                    c.setRequestProperty("x-archive-auto-make-bucket", "1");
+                    OutputStream os = c.getOutputStream();
+                    InputStream is = getContentResolver().openInputStream(uri);
+                    byte[] buf = new byte[1 << 16]; int r;
+                    while (is != null && (r = is.read(buf)) > 0) os.write(buf, 0, r);
+                    if (is != null) is.close();
+                    os.flush(); os.close();
+                    status = c.getResponseCode();
+                    if (status == 200 || status == 201) return "{\"ok\":true,\"status\":" + status + "}";
+                    err = "HTTP " + status;
+                    if (status != 429 && status < 500) break;
+                } catch (Exception e) { err = String.valueOf(e.getMessage()); }
+                try { Thread.sleep(1000L * (1 << attempt)); } catch (Exception ignored) {}
+            }
+            return "{\"ok\":false,\"status\":" + status + ",\"error\":\"" + err.replace("\"", "'") + "\"}";
         }
 
         @JavascriptInterface
@@ -1642,9 +1780,10 @@ public class MainActivity extends Activity {
         settings.setAllowContentAccess(true);
         settings.setJavaScriptCanOpenWindowsAutomatically(true);
         settings.setSupportMultipleWindows(false);
-        settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
+        settings.setMixedContentMode(WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE);
         settings.setMediaPlaybackRequiresUserGesture(false);
 
+        startMediaServer();
         webView.addJavascriptInterface(new MediaBridge(), "ApertureMedia");
         faceEngine = new FaceEngine(this, () -> notifyPeople());
 
