@@ -973,6 +973,22 @@ nav button[data-tab="trash"].on{background:linear-gradient(140deg,#fb7185,#e11d4
 #iaBar>span{font-size:11.5px;color:var(--dim)}
 </style>
 
+<style>
+#apxBack{position:fixed;inset:0;pointer-events:none;z-index:0;overflow:hidden}
+#apxSnow{position:fixed;inset:0;pointer-events:none;z-index:25;overflow:hidden}
+#app{position:relative;z-index:1}
+.apx-water{position:absolute;left:50%;top:44%;transform:translate(-50%,-50%);font-size:min(62vw,340px);line-height:1;color:#fff;opacity:.045;user-select:none}
+.apx-snow span{position:absolute;top:-10%;color:#fff;text-shadow:0 0 6px rgba(255,255,255,.35);animation-name:apxFall;animation-timing-function:linear;animation-iteration-count:infinite;user-select:none}
+@keyframes apxFall{0%{transform:translateY(-12vh) rotate(0deg)}100%{transform:translateY(112vh) rotate(360deg)}}
+.apx-corner{position:absolute;font-size:24px;opacity:.16;user-select:none}
+.apx-corner.tl{left:12px;top:calc(10px + env(safe-area-inset-top,0px))}
+.apx-corner.br{right:14px;bottom:calc(88px + env(safe-area-inset-bottom,0px))}
+.logo{position:relative;overflow:visible}
+.logo::after{content:"🎄";position:absolute;font-size:12px;top:-6px;right:-7px;transform:rotate(14deg)}
+#apBell{background:linear-gradient(140deg,#e11d48,#16a34a)!important;color:#fff!important;border-color:transparent!important;font-size:17px;line-height:1;box-shadow:0 4px 14px rgba(225,29,72,.35)!important}
+@media (prefers-reduced-motion:reduce){#apxSnow{display:none}}
+</style>
+
 </head><body>
 <svg class="sprite" aria-hidden="true"><defs>
 <symbol id="i-back" viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></symbol>
@@ -4051,6 +4067,62 @@ window.cloudDownload=function(ids){
   recompute();render();
  })();
 };
+})();
+</script>
+
+<script>
+(function(){
+if(window._apXmas)return;window._apXmas=true;
+function inSeason(){var d=new Date();var m=d.getMonth()+1,day=d.getDate();return (m===12)||(m===1&&day<=7)}
+if(!inSeason())return;
+var back=document.createElement('div');back.id='apxBack';back.setAttribute('aria-hidden','true');
+back.innerHTML='<div class="apx-water">❄</div><div class="apx-corner tl">🎄</div><div class="apx-corner br">🔔</div>';
+document.body.appendChild(back);
+var snow=document.createElement('div');snow.id='apxSnow';snow.setAttribute('aria-hidden','true');
+var glyphs=['❄','❅','❆','✻'];var flakes='';
+for(var i=0;i<14;i++){
+ var left=((i*7.3)+(i%3)*2.1)%96;
+ var dur=9+(i%5)*2.4;
+ var delay=-(i*1.7);
+ var size=10+(i%4)*5;
+ var op=0.10+(i%3)*0.05;
+ flakes+='<span style="left:'+left.toFixed(1)+'%;animation-duration:'+dur.toFixed(1)+'s;animation-delay:'+delay.toFixed(1)+'s;font-size:'+size+'px;opacity:'+op.toFixed(2)+'">'+glyphs[i%glyphs.length]+'</span>';
+}
+snow.innerHTML='<div class="apx-snow" style="position:absolute;inset:0">'+flakes+'</div>';
+document.body.appendChild(snow);
+var bell=document.createElement('button');bell.id='apBell';bell.type='button';bell.className='ib';
+bell.setAttribute('aria-label','Christmas bells');
+var theme=document.getElementById('bTheme');
+if(theme&&theme.parentNode)theme.parentNode.insertBefore(bell,theme.nextSibling);
+else document.querySelector('header').appendChild(bell);
+function bellOn(){return localStorage.getItem('ap.xmas.bell')!=='0'}
+function paintBell(){bell.style.opacity=bellOn()?'1':'0.45';bell.textContent=bellOn()?'🔔':'🔕'}
+paintBell();
+var AC=null;
+function ctx(){if(!AC){try{AC=new (window.AudioContext||window.webkitAudioContext)()}catch(e){}}return AC}
+function bellNote(c,t,f,dur,vol){
+ var o=c.createOscillator(),o2=c.createOscillator(),g=c.createGain(),g2=c.createGain();
+ o.type='sine';o.frequency.value=f;
+ o2.type='triangle';o2.frequency.value=f*2.01;
+ g2.gain.value=0.35;o2.connect(g2);g2.connect(g);o.connect(g);
+ g.gain.setValueAtTime(0.0001,t);
+ g.gain.exponentialRampToValueAtTime(vol,t+0.012);
+ g.gain.exponentialRampToValueAtTime(0.0001,t+dur);
+ g.connect(c.destination);
+ o.start(t);o2.start(t);o.stop(t+dur+0.05);o2.stop(t+dur+0.05);
+}
+function jingle(){
+ var c=ctx();if(!c)return;
+ if(c.state==='suspended'){try{c.resume()}catch(e){}}
+ var t=c.currentTime+0.06;
+ var E=329.63,G=392.00,C=261.63,D=293.66;
+ var seq=[[E,0.26],[E,0.26],[E,0.52],[E,0.26],[E,0.26],[E,0.52],[E,0.26],[G,0.26],[C,0.26],[D,0.40],[E,0.85]];
+ var off=0;
+ seq.forEach(function(n){bellNote(c,t+off,n[0],n[1]+0.22,0.20);off+=n[1]});
+}
+bell.onclick=function(e){e.stopPropagation();localStorage.setItem('ap.xmas.bell',bellOn()?'0':'1');paintBell();if(bellOn())jingle()};
+var played=false;
+document.addEventListener('pointerdown',function(){if(played)return;played=true;if(bellOn())jingle()},{once:true});
 })();
 </script>
 
