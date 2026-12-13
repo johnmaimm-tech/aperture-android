@@ -4211,4 +4211,34 @@ window.localPeopleTab=function(){_p28People();try{finder2()}catch(e){}};
 })();
 </script>
 
+<script>
+(function(){
+if(window._apPhase29)return;window._apPhase29=true;
+var _p29LB=window.openLB;
+window.openLB=function(n){
+ try{
+  var it=S.items&&S.items[n];
+  if(it&&window.ApertureMedia&&it.content_url){it.full_url=it.content_url;}
+ }catch(e){}
+ return _p29LB(n);
+};
+var _p29People=window.localPeopleTab;
+function addMerge(){
+ var f=$('apFinder');if(!f||document.getElementById('apMerge'))return;
+ var b=document.createElement('button');b.id='apMerge';b.className='chipbtn';b.textContent='Merge selected two';
+ var clear=$('apClear');
+ if(clear&&clear.parentNode)clear.parentNode.insertBefore(b,clear.nextSibling);else f.appendChild(b);
+ b.onclick=function(){
+  var picked=[...f.querySelectorAll('.p.on')].map(function(x){return +x.dataset.p});
+  if(picked.length!==2)return toast('Select exactly two faces to merge','warn');
+  if(!confirm('Merge these two people into one? The app will learn they are the same person.'))return;
+  try{window.ApertureMedia.mergePeople(picked[0],picked[1])}catch(e){}
+  toast('Merged — re-reading people…');
+  setTimeout(function(){localPeopleTab()},800);
+ };
+}
+window.localPeopleTab=function(){_p29People();try{addMerge()}catch(e){}};
+})();
+</script>
+
 </body></html>

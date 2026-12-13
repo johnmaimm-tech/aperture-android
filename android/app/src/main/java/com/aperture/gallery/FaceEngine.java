@@ -45,7 +45,7 @@ public class FaceEngine {
 
     public interface Callback { void onPeopleUpdated(); }
 
-    private static final float THRESHOLD = 0.62f;
+    private static final float THRESHOLD = 0.56f;
     private static final int DIM = 192;
 
     private final Activity activity;

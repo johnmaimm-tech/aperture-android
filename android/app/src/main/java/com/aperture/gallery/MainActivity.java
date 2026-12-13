@@ -340,6 +340,7 @@ public class MainActivity extends Activity {
                     item.put("mime", mime);
                     item.put("thumb_url", "https://aperture.local/thumb/" + key);
                     item.put("full_url", "https://aperture.local/media/" + key);
+                    item.put("content_url", contentUri.toString());
 
                     output.put(item);
                 } catch (Exception ignored) {
@@ -539,7 +540,14 @@ public class MainActivity extends Activity {
 
             String mime = getContentResolver().getType(uri);
             if (mime == null) mime = "application/octet-stream";
-            InputStream stream = getContentResolver().openInputStream(uri);
+            InputStream stream;
+            try {
+                android.os.ParcelFileDescriptor pfd = getContentResolver().openFileDescriptor(uri, "r");
+                stream = pfd != null ? new android.os.ParcelFileDescriptor.AutoCloseInputStream(pfd)
+                        : getContentResolver().openInputStream(uri);
+            } catch (Exception e) {
+                stream = getContentResolver().openInputStream(uri);
+            }
             if (stream == null) return notFound();
             String range = pendingRange;
             pendingRange = null;
@@ -1167,11 +1175,17 @@ public class MainActivity extends Activity {
                 String id = iaItemId(access);
                 String path = name.replace("/", "_");
                 int code = -1;
-                for (int attempt = 0; attempt < 2 && code != 200 && code != 201; attempt++) {
-                    if (attempt > 0) { try { Thread.sleep(1500); } catch (Exception ig) {} }
+                for (int attempt = 0; attempt < 4 && code != 200 && code != 201; attempt++) {
+                    if (attempt > 0) {
+                        long wait = 2000L * (1L << (attempt - 1));
+                        try { Thread.sleep(wait); } catch (Exception ig) {}
+                        iaUpJson = "{\"status\":\"Uploading\",\"percent\":0}";
+                    }
                     HttpURLConnection conn = iaConn("PUT", "https://s3.us.archive.org/" + id + "/" + path, auth, mime);
                     conn.setRequestProperty("x-archive-auto-make-bucket", "1");
                     conn.setRequestProperty("x-archive-meta-mediatype", mime.startsWith("video") ? "movies" : "image");
+                    conn.setRequestProperty("x-archive-queue-derive", "0");
+                    if (size > 0) conn.setRequestProperty("x-archive-size-hint", String.valueOf(size));
                     conn.setDoOutput(true);
                     if (size > 0) conn.setFixedLengthStreamingMode(size);
                     else conn.setChunkedStreamingMode(1 << 16);
@@ -1184,6 +1198,7 @@ public class MainActivity extends Activity {
                     }
                     out.flush(); out.close(); in.close();
                     code = conn.getResponseCode();
+                    if (code == 503 || code == 500 || code == 502 || code == 429) continue;
                 }
                 if (code != 200 && code != 201) throw new Exception("HTTP " + code);
                 iaUpJson = "{\"status\":\"Completed\",\"percent\":100}";
