@@ -892,7 +892,7 @@ nav button[data-tab="cloud"].on{background:linear-gradient(140deg,#38bdf8,#2563e
 nav button[data-tab="people"].on{background:linear-gradient(140deg,#a78bfa,#ec4899)!important;box-shadow:0 6px 16px rgba(236,72,153,.35)}
 nav button[data-tab="places"].on{background:linear-gradient(140deg,#34d399,#0d9488)!important;box-shadow:0 6px 16px rgba(13,148,136,.35)}
 nav button[data-tab="trash"].on{background:linear-gradient(140deg,#fb7185,#e11d48)!important;box-shadow:0 6px 16px rgba(225,29,72,.35)}
-#selbar button span{display:none}
+#selbar{flex-wrap:wrap;justify-content:center}#selbar button{width:auto;min-width:46px;padding:4px 10px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;border-radius:12px}#selbar button span{display:block;font-size:9px;line-height:1.1;font-weight:600}#selbar button svg{width:18px;height:18px}
 #selbar button{color:#fff!important;border-color:transparent!important;box-shadow:0 3px 10px rgba(0,0,0,.25)}
 #selbar [data-act="trash"],#selbar [data-act="forever"],#selbar [data-act="cloud"],#selbar [data-act="phone"]{background:linear-gradient(140deg,#fb7185,#e11d48)!important}
 #selbar [data-act="fav"]{background:linear-gradient(140deg,#fbbf24,#f59e0b)!important}
@@ -943,7 +943,17 @@ nav button[data-tab="trash"].on{background:linear-gradient(140deg,#fb7185,#e11d4
 .apcard .pen{position:absolute;top:8px;right:8px;width:26px;height:26px;border-radius:50%;background:linear-gradient(140deg,#38bdf8,#2563eb);color:#fff;display:grid;place-items:center;border:0;box-shadow:0 2px 8px rgba(37,99,235,.4)}
 .apcard .pen svg{width:12px;height:12px}
 
-</style></head><body>
+</style><style>
+*{-webkit-touch-callout:none}
+.t,.card,.apcard{user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+.cards{grid-template-columns:1fr!important;align-items:start!important;gap:8px!important}
+.cards>.card{min-height:60px!important;height:auto!important;padding:12px!important}
+.card .ico{width:44px!important;height:44px!important;flex:0 0 44px!important;border-radius:12px!important}
+.card .m small{white-space:normal!important}
+.apgrid{grid-template-columns:repeat(auto-fill,minmax(120px,1fr))!important}
+</style>
+
+</head><body>
 <svg class="sprite" aria-hidden="true"><defs>
 <symbol id="i-back" viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></symbol>
 <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="M21 21l-4.3-4.3"/></symbol>
@@ -1713,8 +1723,8 @@ $('body').addEventListener('click',e=>{
 let LP=null,SUP=false,LPX=0,LPY=0;
 $('body').addEventListener('pointerdown',e=>{const t=e.target.closest('.t');if(!t)return;SUP=false;LPX=e.clientX;LPY=e.clientY;
  LP=setTimeout(()=>{LP=null;SUP=true;S.selMode=true;toggleSel(sid(t.dataset.id));
-  if(navigator.vibrate)navigator.vibrate(18)},420)});
-$('body').addEventListener('pointermove',e=>{if(LP&&(Math.abs(e.clientX-LPX)>12||Math.abs(e.clientY-LPY)>12)){clearTimeout(LP);LP=null}});
+  if(navigator.vibrate)navigator.vibrate(18)},350)});
+$('body').addEventListener('pointermove',e=>{if(LP&&(Math.abs(e.clientX-LPX)>20||Math.abs(e.clientY-LPY)>20)){clearTimeout(LP);LP=null}});
 ['pointerup','pointercancel','pointerleave'].forEach(ev=>$('body').addEventListener(ev,()=>{
  if(LP){clearTimeout(LP);LP=null}}));
 $('body').addEventListener('click',e=>{if(SUP){SUP=false;e.preventDefault();e.stopPropagation()}},true);
@@ -3020,7 +3030,7 @@ setInterval(function(){
  try{
   document.querySelectorAll('.sk').forEach(function(sk){
    const p=sk.parentElement;
-   if(p&&p.querySelector('.t')){sk.remove();return}
+   if(document.querySelector('#body .t')||(p&&p.querySelector('.t'))){sk.remove();return}
    if(!sk.dataset.apBorn)sk.dataset.apBorn=String(Date.now());
    else if(Date.now()-(+sk.dataset.apBorn)>15000)sk.remove();
   });
@@ -3057,6 +3067,47 @@ document.addEventListener('click',function(e){
 window.selBar=selBar;window.trashSel=trashSel;window.shareSelectedFiles=shareSelectedFiles;
 window.uploadSelectedCloud=uploadSelectedCloud;window.cloudTab=cloudTab;window.cloudResync=cloudResync;
 window.localAlbumsTab=localAlbumsTab;window.localPeopleTab=localPeopleTab;window.uploadLocalKeys=uploadLocalKeys;
+     function _apPeopleFinder(){
+      const host=$('head');
+      if(!host||S.tab!=='people'||!window.ApertureMedia)return;
+      if(document.getElementById('apFinder'))return;
+      let people=[];try{people=JSON.parse(window.ApertureMedia.getPeople()||'[]')}catch(e){}
+      if(!people.length)return;
+      const wrap=document.createElement('div');wrap.id='apFinder';
+      wrap.innerHTML='<div class="h"><b>Combine people</b><span class="ln"></span><span class="ct">tap faces</span></div>'+
+       '<div class="rail" id="apRail"></div>'+
+       '<div style="display:flex;gap:7px;align-items:center;margin:2px 0 8px;flex-wrap:wrap">'+
+       '<div class="seg" id="apMode"><button data-m="together" class="on">Together</button><button data-m="any">Any</button></div>'+
+       '<button class="chipbtn" id="apClear">Clear</button>'+
+       '<span id="apSent" style="font-size:12px;color:var(--dim);flex:1"></span></div>'+
+       '<div class="grid" id="apResults"></div>';
+      host.appendChild(wrap);
+      const picked=new Set();let mode='together';
+      function draw(){
+       const rail=$('apRail');
+       rail.innerHTML=people.map(function(p){return '<button class="p'+(picked.has(p.id)?' on':'')+'" data-p="'+p.id+'">'+(p.cover?'<img src="'+p.cover+'" alt="">':'<div class="no"></div>')+'<b>'+esc(p.label||('Person '+p.id))+'</b><small>'+p.n+'</small></button>'}).join('');
+       rail.querySelectorAll('[data-p]').forEach(function(b){b.onclick=function(){const id=+b.dataset.p;if(picked.has(id))picked.delete(id);else picked.add(id);draw()}});
+       const ids=[...picked];
+       const sent=$('apSent');const res=$('apResults');
+       if(!ids.length){sent.textContent='Tap one or more faces to see their photos.';res.innerHTML='';S.items=[];return}
+       const sets=ids.map(function(id){let a=[];try{a=JSON.parse(window.ApertureMedia.getPersonMedia(id)||'[]')}catch(e){}return new Set(a)});
+       let keys;
+       if(mode==='any'){keys=new Set();sets.forEach(function(s){s.forEach(function(k){keys.add(k)})})}
+       else{keys=new Set(sets[0]);for(let i=1;i<sets.length;i++){const s=sets[i];keys=new Set([...keys].filter(function(k){return s.has(k)}))}}
+       const L=window._apLocalMedia||[];
+       const items=L.filter(function(it){return keys.has(String(it.id))});
+       S.items=items;res.innerHTML='';
+       if(!items.length){res.innerHTML='<div class="empty"><div class="big">'+svg('i-people')+'</div><b>No photos match</b>Try Any or fewer faces.</div>'}
+       else{renderGrid(items,0,res)}
+       sent.textContent=items.length+' photo'+(items.length===1?'':'s')+(mode==='together'&&ids.length>1?' with all selected faces':'');
+      }
+      $('apMode').onclick=function(e){const b=e.target.closest('button');if(!b)return;mode=b.dataset.m;$$('#apMode button').forEach(function(x){x.classList.toggle('on',x===b)});draw()};
+      $('apClear').onclick=function(){picked.clear();draw()};
+      draw();
+     }
+     const _p6PeopleTab=window.localPeopleTab;
+     window.localPeopleTab=function(){_p6PeopleTab();try{_apPeopleFinder()}catch(e){}};
+
 })();
 </script>
 </body></html>

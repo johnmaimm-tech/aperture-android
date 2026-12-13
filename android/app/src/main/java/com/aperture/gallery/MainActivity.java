@@ -464,7 +464,7 @@ public class MainActivity extends Activity {
                 if (Build.VERSION.SDK_INT >= 29) {
                     try {
                         bitmap = getContentResolver().loadThumbnail(
-                                uri, new Size(640, 640), null);
+                                uri, new Size(384, 384), null);
                     } catch (Exception ignored) {
                     }
                 } else {
@@ -480,7 +480,7 @@ public class MainActivity extends Activity {
                     } catch (Exception ignored) {
                     }
                 }
-                if (bitmap == null) bitmap = decodeSampled(uri, 640);
+                if (bitmap == null) bitmap = decodeSampled(uri, 384);
 
                 if (bitmap != null) {
                     ByteArrayOutputStream output = new ByteArrayOutputStream();
