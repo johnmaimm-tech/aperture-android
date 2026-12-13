@@ -1007,6 +1007,42 @@ public class MainActivity extends Activity {
         }
 
         @JavascriptInterface
+        public void shareMedia(String keysJson) {
+            try {
+                JSONArray arr = new JSONArray(keysJson);
+                final ArrayList<Uri> uris = new ArrayList<>();
+                String common = null;
+                boolean mixed = false;
+                for (int i = 0; i < arr.length(); i++) {
+                    Uri u = resolveUri(arr.getString(i));
+                    if (u == null) continue;
+                    uris.add(u);
+                    String t = getContentResolver().getType(u);
+                    if (t == null) t = "*/*";
+                    String base = t.contains("/") ? t.substring(0, t.indexOf('/')) : "*";
+                    if (common == null) common = base;
+                    else if (!common.equals(base)) mixed = true;
+                }
+                if (uris.isEmpty()) { toast("Nothing to share"); return; }
+                final String type = mixed ? "*/*" : (common == null ? "*/*" : common + "/*");
+                runOnUiThread(() -> {
+                    Intent intent = new Intent(uris.size() > 1
+                            ? Intent.ACTION_SEND_MULTIPLE : Intent.ACTION_SEND);
+                    intent.setType(type);
+                    if (uris.size() > 1) {
+                        intent.putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris);
+                    } else {
+                        intent.putExtra(Intent.EXTRA_STREAM, uris.get(0));
+                    }
+                    intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                    startActivity(Intent.createChooser(intent, "Share via"));
+                });
+            } catch (Exception e) {
+                toast("Could not share");
+            }
+        }
+
+        @JavascriptInterface
         public void refresh() {
             cachedMedia = null;
             cachedTrashed = null;

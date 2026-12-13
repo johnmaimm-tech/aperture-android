@@ -654,6 +654,7 @@ def ia_headers(mime, title):
         "x-archive-auto-make-bucket": "1",
         "x-archive-meta-mediatype": "image",
         "x-archive-meta-collection": "opensource",
+        "x-archive-meta-subject": "aperture-gallery",
         "x-archive-meta-title": title,
         "Content-Type": mime
     }
@@ -887,6 +888,105 @@ async def del_cloud(req: Request):
                 )
 
     return {"deleted": len(ids)}
+
+
+def ia_search_items():
+    ids = []
+    page = 1
+    while page <= 20:
+        try:
+            r = requests.get(
+                "https://archive.org/advancedsearch.php",
+                params={
+                    "q": "identifier:aperture-*",
+                    "fl[]": "identifier",
+                    "rows": 500,
+                    "page": page,
+                    "output": "json",
+                },
+                timeout=60,
+            )
+            r.raise_for_status()
+            docs = r.json().get("response", {}).get("docs", [])
+        except Exception:
+            break
+        if not docs:
+            break
+        ids += [d.get("identifier") for d in docs if d.get("identifier")]
+        if len(docs) < 500:
+            break
+        page += 1
+    return ids
+
+
+@app.post("/api/cloud/resync")
+def cloud_resync():
+    if not IA_OK:
+        return {"ok": False, "msg": "Server has no Archive.org keys configured"}
+    found = 0
+    added = 0
+    skip_fmt = {"Metadata", "Archive BitTorrent", "SQLite", "Item Tile", "JPEG Thumb", "PNG Thumb"}
+    for ia_id in ia_search_items():
+        try:
+            meta = requests.get(
+                f"https://archive.org/metadata/{ia_id}", timeout=60
+            ).json()
+        except Exception:
+            continue
+        for f in meta.get("files", []):
+            fname = f.get("name") or ""
+            fmt = f.get("format") or ""
+            if not fname or fmt in skip_fmt or "Thumb" in fmt:
+                continue
+            if fname.endswith(("_meta.xml", "_files.xml", ".torrent", ".sqlite")):
+                continue
+            found += 1
+            try:
+                size = int(f.get("size") or 0)
+            except Exception:
+                size = 0
+            mime = mimetypes.guess_type(fname)[0] or "application/octet-stream"
+            try:
+                taken = int(f.get("mtime")) if f.get("mtime") else int(time.time())
+            except Exception:
+                taken = int(time.time())
+            folder = str(Path(fname).parent)
+            if folder == ".":
+                folder = ""
+            with db() as c:
+                row = c.execute(
+                    "SELECT id FROM items WHERE ia_id=? AND ia_path=?",
+                    (ia_id, fname),
+                ).fetchone()
+                if row:
+                    c.execute(
+                        "UPDATE items SET size=?, deleted_at=NULL, "
+                        "state=CASE WHEN state='local' THEN 'both' ELSE 'cloud' END "
+                        "WHERE id=?",
+                        (size, row["id"]),
+                    )
+                else:
+                    c.execute(
+                        "INSERT INTO items(name,kind,size,taken_at,mime,created_at,"
+                        "state,ia_id,ia_path,cloud_folder,app,folder) "
+                        "VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+                        (
+                            Path(fname).name,
+                            kind_of(fname, mime),
+                            size,
+                            taken,
+                            mime,
+                            int(time.time()),
+                            "cloud",
+                            ia_id,
+                            fname,
+                            folder,
+                            "Cloud",
+                            folder or "Cloud",
+                        ),
+                    )
+                    added += 1
+    return {"ok": True, "found": found, "added": added}
 
 
 @app.get("/api/cloud/album")
