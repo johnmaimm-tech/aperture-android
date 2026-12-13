@@ -859,6 +859,62 @@ public class MainActivity extends Activity {
         }
     }
 
+    private void ensureGeo() {
+        if (geoCities != null) return;
+        synchronized (this) {
+            if (geoCities != null) return;
+            java.util.List<double[]> cities = new java.util.ArrayList<>();
+            java.util.List<String> names = new java.util.ArrayList<>();
+            try {
+                InputStream in = getAssets().open("geo/cities15000.txt.gz");
+                java.io.BufferedReader rd = new java.io.BufferedReader(new java.io.InputStreamReader(
+                        new java.util.zip.GZIPInputStream(in), "UTF-8"));
+                String line;
+                while ((line = rd.readLine()) != null) {
+                    String[] f = line.split("\t");
+                    if (f.length < 15) continue;
+                    try {
+                        cities.add(new double[]{Double.parseDouble(f[4]), Double.parseDouble(f[5])});
+                        names.add(f[1] + "\t" + f[8]);
+                    } catch (Exception ignored) {}
+                }
+                rd.close();
+            } catch (Exception ignored) {}
+            java.util.Map<String, String> cm = new java.util.HashMap<>();
+            try {
+                InputStream in = getAssets().open("geo/countries.txt");
+                java.io.BufferedReader rd = new java.io.BufferedReader(new java.io.InputStreamReader(in, "UTF-8"));
+                String line;
+                while ((line = rd.readLine()) != null) {
+                    String[] f = line.split("\t");
+                    if (f.length >= 5) cm.put(f[0], f[4]);
+                }
+                rd.close();
+            } catch (Exception ignored) {}
+            geoCountries = cm;
+            geoNames = names;
+            geoCities = cities;
+        }
+    }
+
+    private String nearestPlaceName(double lat, double lon) {
+        ensureGeo();
+        if (geoCities == null || geoCities.isEmpty()) return "";
+        int best = -1; double bestD = Double.MAX_VALUE;
+        for (int i = 0; i < geoCities.size(); i++) {
+            double[] p = geoCities.get(i);
+            double dx = p[0] - lat, dy = p[1] - lon;
+            double d = dx * dx + dy * dy;
+            if (d < bestD) { bestD = d; best = i; }
+        }
+        if (best < 0) return "";
+        String[] parts = geoNames.get(best).split("\t");
+        String country = geoCountries != null && geoCountries.containsKey(parts[1])
+                ? geoCountries.get(parts[1]) : parts[1];
+        String label = parts[0] + ", " + country;
+        return bestD > 0.09 ? "Near " + label : label;
+    }
+
     private void startPlacesScan() {
         if (placesScanning) return;
         placesScanning = true;
@@ -922,46 +978,11 @@ public class MainActivity extends Activity {
         });
     }
 
-    private String nearestPlaceName(double lat, double lon) {
-        ensureGeo();
-        if (geoCities == null || geoCities.isEmpty()) return "";
-        int best = -1; double bestD = Double.MAX_VALUE;
-        for (int i = 0; i < geoCities.size(); i++) {
-            double[] p = geoCities.get(i);
-            double dx = p[0] - lat, dy = p[1] - lon;
-            double d = dx * dx + dy * dy;
-            if (d < bestD) { bestD = d; best = i; }
-        }
-        if (best < 0) return "";
-        String[] parts = geoNames.get(best).split("\t");
-        String country = geoCountries != null && geoCountries.containsKey(parts[1])
-                ? geoCountries.get(parts[1]) : parts[1];
-        String label = parts[0] + ", " + country;
-        return bestD > 0.09 ? "Near " + label : label;
-    }
 
 
 
-    private String nearestPlaceName(double lat, double lon) {
-        ensureGeo();
-        if (geoCities == null || geoCities.isEmpty()) return "";
-        int best = -1;
-        double bestD = Double.MAX_VALUE;
-        double cos = Math.cos(Math.toRadians(lat));
-        for (int i = 0; i < geoCities.size(); i++) {
-            double[] c = geoCities.get(i);
-            double dx = (c[1] - lon) * cos;
-            double dy = c[0] - lat;
-            double d = dx * dx + dy * dy;
-            if (d < bestD) { bestD = d; best = i; }
-        }
-        if (best < 0) return "";
-        String[] parts = geoNames.get(best).split("\t");
-        String country = geoCountries != null && geoCountries.containsKey(parts[1])
-                ? geoCountries.get(parts[1]) : parts[1];
-        String label = parts[0] + ", " + country;
-        return bestD > 0.09 ? "Near " + label : label;
-    }
+
+
 
     private volatile String iaListJson = "[]";
     private volatile String iaListStateStr = "idle";
