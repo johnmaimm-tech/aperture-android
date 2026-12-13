@@ -52,6 +52,8 @@ import java.util.Collections;
 import java.util.Iterator;
 import java.util.zip.GZIPInputStream;
 import java.io.InputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
 import java.io.OutputStream;
 import java.util.ArrayList;
 import java.util.List;
@@ -905,6 +907,118 @@ public class MainActivity extends Activity {
         return parts[0] + ", " + country;
     }
 
+    private volatile String iaListJson = "[]";
+    private volatile String iaListStateStr = "idle";
+    private volatile String iaUpJson = "{\"status\":\"Idle\",\"percent\":0}";
+
+    private String iaRead(InputStream in) throws Exception {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        byte[] b = new byte[8192]; int n;
+        while ((n = in.read(b)) > 0) out.write(b, 0, n);
+        in.close();
+        return out.toString("UTF-8");
+    }
+
+    private HttpURLConnection iaConn(String method, String url, String auth, String mime) throws Exception {
+        HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
+        c.setRequestMethod(method);
+        c.setConnectTimeout(30000);
+        c.setReadTimeout(300000);
+        if (auth != null) c.setRequestProperty("Authorization", auth);
+        if (mime != null) c.setRequestProperty("Content-Type", mime);
+        return c;
+    }
+
+    private void iaRefreshList() {
+        if ("running".equals(iaListStateStr)) return;
+        iaListStateStr = "running";
+        new Thread(() -> {
+            JSONArray items = new JSONArray();
+            try {
+                HttpURLConnection s = iaConn("GET",
+                        "https://archive.org/advancedsearch.php?q=identifier%3Aaperture-*&fl%5B%5D=identifier&rows=500&output=json",
+                        null, null);
+                JSONObject resp = new JSONObject(iaRead(s.getInputStream())).optJSONObject("response");
+                JSONArray docs = resp == null ? new JSONArray() : resp.optJSONArray("docs");
+                if (docs == null) docs = new JSONArray();
+                int idx = 0;
+                for (int i = 0; i < docs.length(); i++) {
+                    String id = docs.optJSONObject(i).optString("identifier", "");
+                    if (id.isEmpty()) continue;
+                    try {
+                        HttpURLConnection m = iaConn("GET", "https://archive.org/metadata/" + id, null, null);
+                        JSONObject meta = new JSONObject(iaRead(m.getInputStream()));
+                        JSONArray files = meta.optJSONArray("files");
+                        if (files == null) continue;
+                        for (int f = 0; f < files.length(); f++) {
+                            JSONObject fo = files.optJSONObject(f);
+                            String name = fo.optString("name", "");
+                            String fmt = fo.optString("format", "");
+                            if (name.isEmpty() || fmt.contains("Metadata") || fmt.contains("BitTorrent")
+                                    || fmt.contains("Thumb") || name.endsWith("_meta.xml") || name.endsWith("_files.xml")) continue;
+                            JSONObject it = new JSONObject();
+                            it.put("id", idx++);
+                            it.put("ia_id", id);
+                            it.put("ia_path", name);
+                            it.put("name", name.substring(name.lastIndexOf('/') + 1));
+                            it.put("size", fo.optLong("size", 0));
+                            it.put("kind", name.matches(".*\\.(mp4|mov|mkv|webm|3gp)$") ? "video" : "image");
+                            it.put("taken_at", fo.optLong("mtime", System.currentTimeMillis() / 1000));
+                            it.put("storage_state", "cloud");
+                            it.put("cloud_folder", name.contains("/") ? name.substring(0, name.lastIndexOf('/')) : "");
+                            it.put("full_url", "https://archive.org/download/" + id + "/" + name);
+                            it.put("thumb_url", "https://archive.org/download/" + id + "/" + name);
+                            items.put(it);
+                        }
+                    } catch (Exception ignored) {}
+                }
+                iaListJson = items.toString();
+                iaListStateStr = "done";
+            } catch (Exception e) {
+                iaListStateStr = "error";
+            }
+        }).start();
+    }
+
+    private void iaUploadDo(final String key, final String name, final String auth) {
+        new Thread(() -> {
+            iaUpJson = "{\"status\":\"Uploading\",\"percent\":0}";
+            try {
+                Uri uri = resolveUri(key);
+                if (uri == null) throw new Exception("no media");
+                long size = 0;
+                Cursor c = getContentResolver().query(uri, new String[]{MediaStore.MediaColumns.SIZE}, null, null, null);
+                if (c != null) { if (c.moveToFirst()) size = c.getLong(0); c.close(); }
+                String mime = getContentResolver().getType(uri);
+                if (mime == null) mime = "application/octet-stream";
+                String id = "aperture-" + Long.toHexString(System.currentTimeMillis())
+                        + Integer.toHexString((int) (Math.random() * 0xffff));
+                String path = name.replace("/", "_");
+                HttpURLConnection conn = iaConn("PUT", "https://s3.us.archive.org/" + id + "/" + path, auth, mime);
+                conn.setRequestProperty("x-archive-auto-make-bucket", "1");
+                conn.setRequestProperty("x-archive-meta-mediatype", mime.startsWith("video") ? "movies" : "image");
+                conn.setRequestProperty("x-archive-meta-collection", "opensource");
+                conn.setDoOutput(true);
+                if (size > 0) conn.setFixedLengthStreamingMode(size);
+                else conn.setChunkedStreamingMode(1 << 16);
+                InputStream in = getContentResolver().openInputStream(uri);
+                OutputStream out = conn.getOutputStream();
+                byte[] b = new byte[1 << 16]; int n; long done = 0;
+                while ((n = in.read(b)) > 0) {
+                    out.write(b, 0, n); done += n;
+                    if (size > 0) iaUpJson = "{\"status\":\"Uploading\",\"percent\":" + (int) (done * 100 / size) + "}";
+                }
+                out.flush(); out.close(); in.close();
+                int code = conn.getResponseCode();
+                if (code != 200 && code != 201) throw new Exception("HTTP " + code);
+                iaUpJson = "{\"status\":\"Completed\",\"percent\":100}";
+            } catch (Exception e) {
+                iaUpJson = "{\"status\":\"Failed\",\"percent\":0,\"msg\":\""
+                        + String.valueOf(e.getMessage()).replace("\"", "'") + "\"}";
+            }
+        }).start();
+    }
+
     private class MediaBridge {
 
         @JavascriptInterface
@@ -1040,6 +1154,44 @@ public class MainActivity extends Activity {
             } catch (Exception e) {
                 toast("Could not share");
             }
+        }
+
+        @JavascriptInterface
+        public void iaRefresh() { iaRefreshList(); }
+
+        @JavascriptInterface
+        public String iaList() { return iaListJson; }
+
+        @JavascriptInterface
+        public String iaListState() { return iaListStateStr; }
+
+        @JavascriptInterface
+        public void iaUpload(String key, String name, String access, String secret) {
+            iaUploadDo(key, name, "LOW " + access + ":" + secret);
+        }
+
+        @JavascriptInterface
+        public String iaUploadStatus() { return iaUpJson; }
+
+        @JavascriptInterface
+        public void iaDelete(String id, String path, String access, String secret) {
+            new Thread(() -> {
+                try {
+                    HttpURLConnection c = iaConn("DELETE", "https://s3.us.archive.org/" + id + "/" + path,
+                            "LOW " + access + ":" + secret, null);
+                    c.getResponseCode();
+                } catch (Exception ignored) {}
+            }).start();
+        }
+
+        @JavascriptInterface
+        public void iaDownload(String id, String path, String name) {
+            DownloadManager.Request r = new DownloadManager.Request(
+                    Uri.parse("https://archive.org/download/" + id + "/" + path));
+            r.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
+            r.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, name);
+            ((DownloadManager) getSystemService(Context.DOWNLOAD_SERVICE)).enqueue(r);
+            toast("Download started");
         }
 
         @JavascriptInterface
