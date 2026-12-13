@@ -3883,9 +3883,11 @@ window.cloudDownload=function(ids){
 })();
 </script>
 
+
+
 <script>
 (function(){
-if(window._apPhase24)return;window._apPhase24=true;
+if(window._apPhase25)return;window._apPhase25=true;
 var CLOUD=[],SYN=[],CL=[],VIEW='root';
 var PEND={rm:new Map(),add:new Map(),hide:new Map()};
 function nk(n){return String(n).toLowerCase()}
@@ -3897,8 +3899,8 @@ function loadCloud(){var a=[];try{a=JSON.parse(window.ApertureMedia.iaList()||'[
  a.forEach(function(it){var k=nk(it.name);if(seen.has(k))return;seen.add(k);var o={};for(var x in it)o[x]=it[x];CLOUD.push(o)});}
 function recompute(){
  var lm=freshLocal();
- PEND.rm.forEach(function(t,k){lm.delete(k)});
- PEND.add.forEach(function(v,k){if(!lm.has(k))lm.set(k,v.val)});
+ PEND.rm.forEach(function(ts,k){lm.delete(k)});
+ PEND.add.forEach(function(o,k){if(!lm.has(k))lm.set(k,o.val)});
  var out=[];var have=new Set();
  CLOUD.forEach(function(it){var k=nk(it.name);if(PEND.hide.has(k))return;have.add(k);
   var loc=lm.get(k);it.storage_state=loc?'both':'cloud';it.local_id=loc?loc.id:null;out.push(it)});
@@ -3928,20 +3930,30 @@ function render(){
   BACK=function(){VIEW='root';render()};
  }
 }
-function sync(){window.ApertureMedia.iaRefresh();(function poll(){var s='';try{s=window.ApertureMedia.iaListState()}catch(e){}if(s==='running'){setTimeout(poll,600);return}if(S.tab==='cloud'){loadCloud();recompute();render()}})()}
+function sync(){window.ApertureMedia.iaRefresh();(function poll(){var s='';try{s=window.ApertureMedia.iaListState()}catch(e){}if(s==='running'){setTimeout(poll,600);return}if(S.tab==='cloud'){loadCloud();recompute();render();confirmHide()}})()}
+function confirmHide(){
+ var t=now();var changed=false;var warn='';
+ PEND.hide.forEach(function(ts,k){
+  if(t-ts>6000){
+   if(CLOUD.some(function(c){return nk(c.name)===k})){warn='Archive delete not confirmed; the file is still online';}
+   PEND.hide.delete(k);changed=true;
+  }
+ });
+ if(changed){recompute();render();if(warn)toast(warn,'bad')}
+}
 function verify(){
  if(S.tab!=='cloud')return;
  var t=now();var changed=false;var warn='';
- loadCloud();var lm=freshLocal();
- PEND.rm.forEach(function(ts,k){if(t-ts>5000){if(lm.has(k)){warn='A delete-from-phone did not complete; the file is back in Phone and Cloud';}PEND.rm.delete(k);changed=true}});
- PEND.add.forEach(function(o,ts){/* map stores {ts,val} */});
- PEND.add.forEach(function(o,k){if(t-o.ts>5000){if(!lm.has(k)){warn='A restore did not complete; the file returned to Cloud only';}PEND.add.delete(k);changed=true}});
- PEND.hide.forEach(function(ts,k){if(t-ts>5000){if(CLOUD.some(function(c){return nk(c.name)===k})){warn='An Archive delete did not complete; the file is still online';}PEND.hide.delete(k);changed=true}});
+ var lm=freshLocal();
+ PEND.rm.forEach(function(ts,k){if(t-ts>5000){if(lm.has(k))warn='A delete-from-phone did not complete; the file is back in Phone and Cloud';PEND.rm.delete(k);changed=true}});
+ PEND.add.forEach(function(o,k){if(t-o.ts>5000){if(!lm.has(k))warn='A restore did not complete; the file returned to Cloud only';PEND.add.delete(k);changed=true}});
+ loadCloud();
  SYN=SYN.filter(function(s){return !CLOUD.some(function(c){return nk(c.name)===nk(s.name)})});
+ confirmHide();
  if(changed){recompute();render();if(warn)toast(warn,'warn')}
 }
 setInterval(verify,5000);
-function cloudTab24(){
+function cloudTab25(){
  var head=$('head'),body=$('body');
  if(!window.ApertureMedia){head.innerHTML='';body.innerHTML='<div class="empty"><div class="big">'+svg('i-cloud')+'</div><b>Direct Archive needs the Android app</b></div>';return}
  VIEW='root';
@@ -3951,7 +3963,7 @@ function cloudTab24(){
  if(CLOUD.length){recompute();render();sync();}
  else{body.innerHTML=skels(8);window.ApertureMedia.iaRefresh();(function poll(){var s='';try{s=window.ApertureMedia.iaListState()}catch(e){}if(s==='running'){setTimeout(poll,500);return}loadCloud();recompute();render()})()}
 }
-window.cloudTab=cloudTab24;
+window.cloudTab=cloudTab25;
 var UQ=[],UB=false;
 function pump(){
  if(!UQ.length){UB=false;return}
@@ -3978,7 +3990,7 @@ window.uploadSelectedCloud=function(ids){
  });
  S.sel.clear();S.selMode=false;paint();selBar();
  recompute();render();
- if(added)toast('Uploading '+added+' file(s)… they stay marked uploading until Archive confirms');
+ if(added)toast('Uploading '+added+' file(s)… marked uploading until Archive confirms');
  if(!UB)pump();
 };
 window.cloudDeletePhone=function(ids){
@@ -4001,26 +4013,19 @@ window.cloudDeleteCloud=function(ids){
  if(!confirm('Delete '+items.length+' file(s) from Internet Archive? They will disappear everywhere.'))return;
  S.sel.clear();S.selMode=false;paint();selBar();
  prog.start(items.length,'Deleting from Internet Archive');
- (async function(){
-  var okc=0;
-  for(var i=0;i<items.length;i++){
-   var it=items[i];prog.item(it.name);
-   if(it.synthetic){SYN=SYN.filter(function(s){return s.name!==it.name});prog.ok();okc++;continue}
-   window.ApertureMedia.iaDeleteTracked(it.ia_id,it.ia_path,'','');
-   var ok=false;
-   for(var t=0;t<120;t++){await new Promise(function(r){setTimeout(r,400)});
-    var s={};try{s=JSON.parse(window.ApertureMedia.iaDeleteStatus()||'{}')}catch(e){}
-    if(s.status==='Deleted'){ok=true;break}
-    if(s.status==='Failed'){break}
-   }
-   if(ok){try{window.ApertureMedia.iaForget(it.ia_id,it.ia_path)}catch(e){}
-    PEND.hide.set(nk(it.name),now());CLOUD=CLOUD.filter(function(c){return c!==it});prog.ok();okc++}
-   else{prog.fail(it.name,'Archive refused delete');toast('Archive refused to delete '+it.name+' — it is still online','bad')}
-  }
-  prog.done(okc+' deleted from Archive');
-  if(okc)toast('Deleted '+okc+' from Internet Archive');
-  recompute();render();sync();
- })();
+ var n=0;
+ items.forEach(function(it){
+  prog.item(it.name);
+  if(it.synthetic){SYN=SYN.filter(function(s){return s.name!==it.name});prog.ok();n++;return}
+  try{window.ApertureMedia.iaDelete(it.ia_id,it.ia_path,'','')}catch(e){}
+  PEND.hide.set(nk(it.name),now());
+  CLOUD=CLOUD.filter(function(c){return c!==it});
+  prog.ok();n++;
+ });
+ recompute();render();
+ prog.done('Confirming with Archive…');
+ toast('Deleting '+n+' from Archive… will confirm shortly');
+ setTimeout(sync,2500);
 };
 window.cloudDownload=function(ids){
  var items=(ids||[]).map(function(id){return CL.find(function(x){return x.id===id})}).filter(Boolean);

@@ -1164,22 +1164,6 @@ public class MainActivity extends Activity {
         }).start();
     }
 
-    private volatile String iaDelJson = "{\"status\":\"Idle\"}";
-
-    private void iaDeleteTracked(final String id, final String path, final String auth) {
-        iaDelJson = "{\"status\":\"Deleting\"}";
-        new Thread(() -> {
-            try {
-                HttpURLConnection c = iaConn("DELETE", "https://s3.us.archive.org/" + id + "/" + path, auth, null);
-                int code = c.getResponseCode();
-                if (code == 200 || code == 204) iaDelJson = "{\"status\":\"Deleted\"}";
-                else iaDelJson = "{\"status\":\"Failed\",\"code\":" + code + "}";
-            } catch (Exception e) {
-                iaDelJson = "{\"status\":\"Failed\"}";
-            }
-        }).start();
-    }
-
     private class MediaBridge {
 
         @JavascriptInterface
@@ -1383,16 +1367,6 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface
         public String iaDownloadStatus() { return iaDlJson; }
-
-        @JavascriptInterface
-        public void iaDeleteTracked(String id, String path, String access, String secret) {
-            String a = (access == null || access.isEmpty()) ? BuildConfig.IA_ACCESS : access;
-            String s = (secret == null || secret.isEmpty()) ? BuildConfig.IA_SECRET : secret;
-            iaDeleteTracked(id, path, "LOW " + a + ":" + s);
-        }
-
-        @JavascriptInterface
-        public String iaDeleteStatus() { return iaDelJson; }
 
         @JavascriptInterface
         public void refresh() {
