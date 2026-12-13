@@ -991,6 +991,22 @@ public class MainActivity extends Activity {
         public void reassignFace(int faceId, int personId) { faceEngine.reassignFace(faceId, personId); }
 
         @JavascriptInterface
+        public void setImmersive(final boolean on) {
+            runOnUiThread(() -> {
+                View decor = getWindow().getDecorView();
+                if (on) {
+                    decor.setSystemUiVisibility(View.SYSTEM_UI_FLAG_FULLSCREEN
+                            | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                            | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                            | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                            | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION);
+                } else {
+                    decor.setSystemUiVisibility(View.SYSTEM_UI_FLAG_VISIBLE);
+                }
+            });
+        }
+
+        @JavascriptInterface
         public void refresh() {
             cachedMedia = null;
             cachedTrashed = null;
@@ -1289,11 +1305,17 @@ public class MainActivity extends Activity {
             hideCustomView();
             return;
         }
-        if (webView != null && webView.canGoBack()) {
-            webView.goBack();
-        } else {
+        if (webView == null) {
             super.onBackPressed();
+            return;
         }
+        webView.evaluateJavascript(
+                "(function(){return (window.apertureBack&&window.apertureBack())?true:false;})()",
+                value -> {
+                    if ("true".equals(value)) return;
+                    if (webView.canGoBack()) webView.goBack();
+                    else finish();
+                });
     }
 
     @Override
