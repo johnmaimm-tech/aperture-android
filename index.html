@@ -3192,6 +3192,7 @@ function renderRoot(){
  body.querySelectorAll('[data-sec]').forEach(function(b){b.onclick=function(){
   grid(b.dataset.sec==='both'?s.both:s.cloud,b.dataset.sec);
  }});
+ BACK=function(){go('photos',{view:'all',label:'All photos'})};
 }
 function grid(items,sec){
  items.forEach(function(it,i){it.id=i});
@@ -3202,7 +3203,7 @@ function grid(items,sec){
  items.forEach(function(it,i){h+='<button class="t" data-id="'+it.id+'" data-n="'+i+'">'+(it.kind==='video'?'<span class="play"><i>'+svg('i-play')+'</i></span>':'')+'<img loading="lazy" src="'+it.thumb_url+'" alt="'+esc(it.name)+'"><span class="pick">'+svg('i-check')+'</span></button>'});
  h+='</div>';
  body.innerHTML=h;
- $('cBack').onclick=renderRoot;
+ $('cBack').onclick=renderRoot;BACK=function(){renderRoot()};
 }
 window.cloudTab=iaCloudTab;
 window.cloudDeletePhone=function(ids){
@@ -3315,6 +3316,7 @@ function _ap16Albums(){
   var la=[...apps.values()].sort(function(x,y){return y.bytes-x.bytes});
   $$('#head [data-app]').forEach(function(c){c.onclick=function(){window._apAlbumView={app:la[+c.dataset.app].name,bucket:null,bucketName:''};localAlbumsTab()}});
   $$('#head [data-lv]').forEach(function(c){c.onclick=function(){var v=c.dataset.lv;go('photos',{view:v,label:v==='all'?'All photos':v==='videos'?'Videos':'Favourites'});BACK=function(){window._apAlbumView={app:null,bucket:null};go('albums')}}});
+  BACK=function(){go('photos',{view:'all',label:'All photos'})};
   return;
  }
  var g2=apps.get(st.app);
@@ -3333,6 +3335,7 @@ function _ap16Albums(){
   $$('#head [data-bk]').forEach(function(c){c.onclick=function(){
    go('photos',{view:'bucket',k:c.dataset.bk,label:c.dataset.bn});
    BACK=function(){window._apAlbumView={app:st.app,bucket:null};go('albums')}}});
+  BACK=function(){window._apAlbumView={app:null,bucket:null};localAlbumsTab()};
   return;
  }
  go('photos',{view:'bucket',k:st.bucket,label:st.bucketName});
