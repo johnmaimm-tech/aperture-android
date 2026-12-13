@@ -11,8 +11,8 @@ android {
         applicationId 'com.aperture.gallery'
         minSdk 23
         targetSdk 35
-        versionCode 6
-        versionName '1.5'
+        versionCode 7
+        versionName '1.6'
         buildConfigField "String", "IA_ACCESS", "\"" + (System.getenv("IA_ACCESS_KEY") ?: "") + "\""
         buildConfigField "String", "IA_SECRET", "\"" + (System.getenv("IA_SECRET_KEY") ?: "") + "\""
     }

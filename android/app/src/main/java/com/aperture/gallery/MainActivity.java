@@ -1315,6 +1315,17 @@ public class MainActivity extends Activity {
             t.setDaemon(true); t.start();
         } catch (Exception ignored) {}
     }
+    private Uri mediaUriForKey(String key) {
+        try { Uri u = resolveUri(key); if (u != null) return u; } catch (Exception ignored) {}
+        try {
+            if (key.startsWith("image_"))
+                return ContentUris.withAppendedId(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, Long.parseLong(key.substring(6)));
+            if (key.startsWith("video_"))
+                return ContentUris.withAppendedId(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, Long.parseLong(key.substring(6)));
+        } catch (Exception ignored) {}
+        return null;
+    }
+
     private void serveMediaClient(java.net.Socket cl) {
         try {
             cl.setSoTimeout(20000);
@@ -1328,7 +1339,7 @@ public class MainActivity extends Activity {
             java.io.OutputStream out = cl.getOutputStream();
             String key = path.startsWith("/media/") ? path.substring(7) : null;
             if (key == null) { out.write("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n".getBytes()); out.flush(); cl.close(); return; }
-            Uri uri = resolveUri(key);
+            Uri uri = mediaUriForKey(key);
             if (uri == null) { out.write("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n".getBytes()); out.flush(); cl.close(); return; }
             String mime = getContentResolver().getType(uri); if (mime == null) mime = "application/octet-stream";
             long total = sizeOf(uri); if (total < 0) total = 0;
@@ -1526,7 +1537,7 @@ public class MainActivity extends Activity {
                     Uri uri = resolveUri(key);
                     if (uri == null) return "{\"ok\":false,\"error\":\"no media\"}";
                     long total = size > 0 ? size : sizeOf(uri);
-                    String item = "aperture-" + sha1Prefix(BuildConfig.IA_ACCESS);
+                    String item = iaItemId(BuildConfig.IA_ACCESS);
                     String enc = java.net.URLEncoder.encode(name, "UTF-8").replace("+", "%20");
                     java.net.URL u = new java.net.URL("https://s3.us.archive.org/" + item + "/" + enc);
                     HttpURLConnection c = (HttpURLConnection) u.openConnection();
