@@ -75,6 +75,7 @@ public class MainActivity extends Activity {
     private volatile Map<String, Uri> mediaUris = new ConcurrentHashMap<>();
     private volatile String cachedMedia = null;
     private volatile String cachedTrashed = null;
+    private volatile String pendingRange = null;
     private volatile boolean placesScanning = false;
     private volatile boolean placesStop = false;
     private volatile boolean placesLoaded = false;
@@ -451,6 +452,46 @@ public class MainActivity extends Activity {
         }
     }
 
+    private long sizeOf(Uri uri) {
+        try {
+            Cursor c = getContentResolver().query(uri, new String[]{MediaStore.MediaColumns.SIZE}, null, null, null);
+            if (c != null) {
+                if (c.moveToFirst()) { long s = c.getLong(0); c.close(); return s; }
+                c.close();
+            }
+        } catch (Exception ignored) {}
+        return -1;
+    }
+
+    private static class LimitedInputStream extends InputStream {
+        private final InputStream src; private long skip; private long left;
+        LimitedInputStream(InputStream src, long skip, long left) { this.src = src; this.skip = skip; this.left = left; }
+        private void ensure() throws java.io.IOException {
+            while (skip > 0) {
+                long s = src.skip(skip);
+                if (s > 0) { skip -= s; }
+                else { if (src.read() == -1) throw new java.io.IOException("eof"); skip--; }
+            }
+        }
+        @Override public int read() throws java.io.IOException {
+            if (left <= 0) return -1;
+            ensure();
+            if (left <= 0) return -1;
+            int b = src.read();
+            if (b >= 0) left--;
+            return b;
+        }
+        @Override public int read(byte[] buf, int off, int len) throws java.io.IOException {
+            if (left <= 0) return -1;
+            ensure();
+            if (left <= 0) return -1;
+            int want = (int) Math.min(len, left);
+            int r = src.read(buf, off, want);
+            if (r > 0) left -= r;
+            return r;
+        }
+    }
+
     private WebResourceResponse notFound() {
         return new WebResourceResponse("text/plain", "UTF-8",
                 404, "Not Found", new HashMap<>(), null);
@@ -500,7 +541,38 @@ public class MainActivity extends Activity {
             if (mime == null) mime = "application/octet-stream";
             InputStream stream = getContentResolver().openInputStream(uri);
             if (stream == null) return notFound();
-            return new WebResourceResponse(mime, null, stream);
+            String range = pendingRange;
+            pendingRange = null;
+            long total = sizeOf(uri);
+            if (range != null && range.startsWith("bytes=") && total > 0) {
+                try {
+                    String spec = range.substring(6);
+                    long start = 0, end = total - 1;
+                    int dash = spec.indexOf('-');
+                    if (dash >= 0) {
+                        String a = spec.substring(0, dash).trim();
+                        String b2 = spec.substring(dash + 1).trim();
+                        if (!a.isEmpty()) start = Long.parseLong(a);
+                        if (!b2.isEmpty()) end = Long.parseLong(b2);
+                    }
+                    if (start < 0) start = 0;
+                    if (start > end || start >= total) { start = 0; end = total - 1; }
+                    if (end >= total) end = total - 1;
+                    long len = end - start + 1;
+                    Map<String, String> h = new HashMap<>();
+                    h.put("Accept-Ranges", "bytes");
+                    h.put("Content-Range", "bytes " + start + "-" + end + "/" + total);
+                    h.put("Content-Length", String.valueOf(len));
+                    h.put("Cache-Control", "private, max-age=3600");
+                    return new WebResourceResponse(mime, null, 206, "Partial Content", h,
+                            new LimitedInputStream(stream, start, len));
+                } catch (Exception ignored) {
+                }
+            }
+            Map<String, String> h2 = new HashMap<>();
+            h2.put("Accept-Ranges", "bytes");
+            if (total > 0) h2.put("Content-Length", String.valueOf(total));
+            return new WebResourceResponse(mime, null, 200, "OK", h2, stream);
         } catch (Exception e) {
             return notFound();
         }
@@ -1068,7 +1140,20 @@ public class MainActivity extends Activity {
         } catch (Exception ignored) {}
     }
 
-    private void iaUploadDo(final String key, final String name, final String auth) {
+    private String iaItemId(String access) {
+        try {
+            java.security.MessageDigest md = java.security.MessageDigest.getInstance("SHA-1");
+            byte[] d = md.digest((access == null ? "" : access).getBytes("UTF-8"));
+            StringBuilder sb = new StringBuilder();
+            for (int i = 0; i < 6; i++) sb.append(String.format("%02x", d[i]));
+            return "aperture-" + sb.toString();
+        } catch (Exception e) {
+            return "aperture-shared";
+        }
+    }
+
+    private void iaUploadDo(final String key, final String name, final String access, final String secret) {
+        final String auth = "LOW " + access + ":" + secret;
         new Thread(() -> {
             iaUpJson = "{\"status\":\"Uploading\",\"percent\":0}";
             try {
@@ -1079,24 +1164,27 @@ public class MainActivity extends Activity {
                 if (c != null) { if (c.moveToFirst()) size = c.getLong(0); c.close(); }
                 String mime = getContentResolver().getType(uri);
                 if (mime == null) mime = "application/octet-stream";
-                String id = "aperture-" + Long.toHexString(System.currentTimeMillis())
-                        + Integer.toHexString((int) (Math.random() * 0xffff));
+                String id = iaItemId(access);
                 String path = name.replace("/", "_");
-                HttpURLConnection conn = iaConn("PUT", "https://s3.us.archive.org/" + id + "/" + path, auth, mime);
-                conn.setRequestProperty("x-archive-auto-make-bucket", "1");
-                conn.setRequestProperty("x-archive-meta-mediatype", mime.startsWith("video") ? "movies" : "image");
-                conn.setDoOutput(true);
-                if (size > 0) conn.setFixedLengthStreamingMode(size);
-                else conn.setChunkedStreamingMode(1 << 16);
-                InputStream in = getContentResolver().openInputStream(uri);
-                OutputStream out = conn.getOutputStream();
-                byte[] b = new byte[1 << 16]; int n; long done = 0;
-                while ((n = in.read(b)) > 0) {
-                    out.write(b, 0, n); done += n;
-                    if (size > 0) iaUpJson = "{\"status\":\"Uploading\",\"percent\":" + (int) (done * 100 / size) + "}";
+                int code = -1;
+                for (int attempt = 0; attempt < 2 && code != 200 && code != 201; attempt++) {
+                    if (attempt > 0) { try { Thread.sleep(1500); } catch (Exception ig) {} }
+                    HttpURLConnection conn = iaConn("PUT", "https://s3.us.archive.org/" + id + "/" + path, auth, mime);
+                    conn.setRequestProperty("x-archive-auto-make-bucket", "1");
+                    conn.setRequestProperty("x-archive-meta-mediatype", mime.startsWith("video") ? "movies" : "image");
+                    conn.setDoOutput(true);
+                    if (size > 0) conn.setFixedLengthStreamingMode(size);
+                    else conn.setChunkedStreamingMode(1 << 16);
+                    InputStream in = getContentResolver().openInputStream(uri);
+                    OutputStream out = conn.getOutputStream();
+                    byte[] b = new byte[1 << 16]; int n; long done = 0;
+                    while ((n = in.read(b)) > 0) {
+                        out.write(b, 0, n); done += n;
+                        if (size > 0) iaUpJson = "{\"status\":\"Uploading\",\"percent\":" + (int) (done * 100 / size) + "}";
+                    }
+                    out.flush(); out.close(); in.close();
+                    code = conn.getResponseCode();
                 }
-                out.flush(); out.close(); in.close();
-                int code = conn.getResponseCode();
                 if (code != 200 && code != 201) throw new Exception("HTTP " + code);
                 iaUpJson = "{\"status\":\"Completed\",\"percent\":100}";
             } catch (Exception e) {
@@ -1319,7 +1407,7 @@ public class MainActivity extends Activity {
         public void iaUpload(String key, String name, String access, String secret) {
             String a = (access == null || access.isEmpty()) ? BuildConfig.IA_ACCESS : access;
             String s = (secret == null || secret.isEmpty()) ? BuildConfig.IA_SECRET : secret;
-            iaUploadDo(key, name, "LOW " + a + ":" + s);
+            iaUploadDo(key, name, a, s);
         }
 
         @JavascriptInterface
@@ -1367,6 +1455,15 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface
         public String iaDownloadStatus() { return iaDlJson; }
+
+        @JavascriptInterface
+        public void faceRescan() { faceEngine.clearAll(); faceEngine.startScan(); }
+
+        @JavascriptInterface
+        public String getPersonMediaAlone(int personId) { return faceEngine.getPersonMediaAlone(personId); }
+
+        @JavascriptInterface
+        public String getPeopleMediaExact(String csv) { return faceEngine.getPeopleMediaExact(csv); }
 
         @JavascriptInterface
         public void refresh() {
@@ -1461,6 +1558,7 @@ public class MainActivity extends Activity {
                         return mediaResponse(path.substring(7), true);
                     }
                     if (path != null && path.startsWith("/media/")) {
+                        pendingRange = request.getRequestHeaders().get("Range");
                         return mediaResponse(path.substring(7), false);
                     }
                     if (path != null && path.startsWith("/face/")) {
@@ -1492,6 +1590,7 @@ public class MainActivity extends Activity {
                         return mediaResponse(path.substring(7), true);
                     }
                     if (path != null && path.startsWith("/media/")) {
+                        pendingRange = null;
                         return mediaResponse(path.substring(7), false);
                     }
                     if (path != null && path.startsWith("/face/")) {

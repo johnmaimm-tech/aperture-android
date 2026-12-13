@@ -45,7 +45,7 @@ public class FaceEngine {
 
     public interface Callback { void onPeopleUpdated(); }
 
-    private static final float THRESHOLD = 0.5f;
+    private static final float THRESHOLD = 0.62f;
     private static final int DIM = 192;
 
     private final Activity activity;
@@ -79,7 +79,7 @@ public class FaceEngine {
     private synchronized FaceDetector detector() {
         if (detector == null) {
             FaceDetectorOptions o = new FaceDetectorOptions.Builder()
-                    .setPerformanceMode(FaceDetectorOptions.PERFORMANCE_MODE_FAST)
+                    .setPerformanceMode(FaceDetectorOptions.PERFORMANCE_MODE_ACCURATE)
                     .setLandmarkMode(FaceDetectorOptions.LANDMARK_MODE_ALL)
                     .setClassificationMode(FaceDetectorOptions.CLASSIFICATION_MODE_NONE)
                     .setContourMode(FaceDetectorOptions.CONTOUR_MODE_NONE)
@@ -446,6 +446,48 @@ public class FaceEngine {
         d.update("faces", u, "id=" + faceId, null);
         if (old >= 0 && old != personId) recompute(old);
         recompute(personId);
+    }
+
+    public void clearAll() {
+        SQLiteDatabase d = db.getWritableDatabase();
+        d.delete("faces", null, null);
+        d.delete("people", null, null);
+        d.delete("scans", null, null);
+    }
+
+    public String getPersonMediaAlone(int personId) {
+        JSONArray arr = new JSONArray();
+        try {
+            SQLiteDatabase d = db.getReadableDatabase();
+            Cursor c = d.rawQuery("SELECT f.item_key FROM faces f JOIN (SELECT item_key, COUNT(*) c FROM faces GROUP BY item_key) t ON t.item_key=f.item_key WHERE f.person_id=? AND t.c=1",
+                    new String[]{String.valueOf(personId)});
+            while (c.moveToNext()) arr.put("phone_" + c.getString(0));
+            c.close();
+        } catch (Exception ignored) {}
+        return arr.toString();
+    }
+
+    public String getPeopleMediaExact(String csv) {
+        JSONArray arr = new JSONArray();
+        try {
+            String[] parts = csv.split(",");
+            StringBuilder inList = new StringBuilder();
+            int n = 0;
+            for (String p : parts) {
+                String t = p.trim();
+                if (t.isEmpty()) continue;
+                if (n > 0) inList.append(",");
+                inList.append(Integer.parseInt(t));
+                n++;
+            }
+            if (n == 0) return arr.toString();
+            SQLiteDatabase d = db.getReadableDatabase();
+            Cursor c = d.rawQuery("SELECT item_key FROM faces GROUP BY item_key HAVING COUNT(DISTINCT person_id)=" + n
+                    + " AND COUNT(DISTINCT CASE WHEN person_id IN (" + inList + ") THEN person_id END)=" + n, null);
+            while (c.moveToNext()) arr.put("phone_" + c.getString(0));
+            c.close();
+        } catch (Exception ignored) {}
+        return arr.toString();
     }
 
     public File faceFile(int id) {

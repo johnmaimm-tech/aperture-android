@@ -4156,4 +4156,59 @@ strand('apxStrandBot','bottom:calc(env(safe-area-inset-bottom,0px) + 76px)',12,5
 })();
 </script>
 
+<script>
+(function(){
+if(window._apPhase28)return;window._apPhase28=true;
+var _p28People=window.localPeopleTab;
+function finder2(){
+ var host=$('head');if(!host||S.tab!=='people'||!window.ApertureMedia)return;
+ var old=document.getElementById('apFinder');if(old)old.remove();
+ var people=[];try{people=JSON.parse(window.ApertureMedia.getPeople()||'[]')}catch(e){}
+ if(!people.length)return;
+ var wrap=document.createElement('div');wrap.id='apFinder';
+ wrap.innerHTML='<div class="h"><b>Combine people</b><span class="ln"></span><span class="ct">tap faces</span></div>'+
+  '<div class="rail" id="apRail"></div>'+
+  '<div style="display:flex;gap:7px;align-items:center;margin:2px 0 8px;flex-wrap:wrap">'+
+  '<div class="seg" id="apMode"><button data-m="exact" class="on">Exactly these</button><button data-m="any">Any of these</button></div>'+
+  '<label id="apAloneWrap" style="display:none;gap:6px;align-items:center;font-size:12px;color:var(--dim)"><input type="checkbox" id="apAlone" style="width:16px;height:16px;accent-color:var(--acc)">Appears alone</label>'+
+  '<button class="chipbtn" id="apClear">Clear</button>'+
+  '<button class="chipbtn" id="apRescan">Rescan faces</button>'+
+  '<span id="apSent" style="font-size:12px;color:var(--dim);flex:1"></span></div>'+
+  '<div class="grid" id="apResults"></div>';
+ host.appendChild(wrap);
+ var picked=new Set();var mode='exact';var alone=false;
+ function keysFor(){
+  var ids=[...picked];
+  if(!ids.length)return [];
+  if(alone&&ids.length===1){var a=[];try{a=JSON.parse(window.ApertureMedia.getPersonMediaAlone(ids[0])||'[]')}catch(e){}return a}
+  if(mode==='exact'){var e2=[];try{e2=JSON.parse(window.ApertureMedia.getPeopleMediaExact(ids.join(','))||'[]')}catch(e){}return e2}
+  var set=new Set();
+  ids.forEach(function(id){var a=[];try{a=JSON.parse(window.ApertureMedia.getPersonMedia(id)||'[]')}catch(e){}a.forEach(function(k){set.add(k)})});
+  return [...set];
+ }
+ function draw(){
+  var rail=$('apRail');
+  rail.innerHTML=people.map(function(p){return '<button class="p'+(picked.has(p.id)?' on':'')+'" data-p="'+p.id+'">'+(p.cover?'<img src="'+p.cover+'" alt="">':'<div class="no"></div>')+'<b>'+esc(p.label||('Person '+p.id))+'</b><small>'+p.n+'</small></button>'}).join('');
+  rail.querySelectorAll('[data-p]').forEach(function(b){b.onclick=function(){var id=+b.dataset.p;if(picked.has(id))picked.delete(id);else picked.add(id);draw()}});
+  $('apAloneWrap').style.display=picked.size===1?'flex':'none';
+  var ids=[...picked];var sent=$('apSent');var res=$('apResults');
+  if(!ids.length){sent.textContent='Tap one face + "Appears alone" for solo photos; tap two or more for photos with exactly those people.';res.innerHTML='';S.items=[];return}
+  var ks=new Set(keysFor());
+  var L=window._apLocalMedia||[];
+  var items=L.filter(function(it){return ks.has(String(it.id))});
+  S.items=items;res.innerHTML='';
+  if(!items.length)res.innerHTML='<div class="empty"><div class="big">'+svg('i-people')+'</div><b>No photos match</b>Try "Any of these" or fewer faces.</div>';
+  else renderGrid(items,0,res);
+  sent.textContent=items.length+' photo'+(items.length===1?'':'s')+(alone&&ids.length===1?' where they appear alone':(mode==='exact'&&ids.length>1?' with exactly these '+ids.length+' people':''));
+ }
+ $('apMode').onclick=function(e){var b=e.target.closest('button');if(!b)return;mode=b.dataset.m;$$('#apMode button').forEach(function(x){x.classList.toggle('on',x===b)});draw()};
+ $('apAlone').onchange=function(e){alone=e.target.checked;draw()};
+ $('apClear').onclick=function(){picked.clear();alone=false;$('apAlone').checked=false;draw()};
+ $('apRescan').onclick=function(){if(!confirm('Clear face data and rescan with stricter matching? This takes a while.'))return;try{window.ApertureMedia.faceRescan()}catch(e){}toast('Rescanning faces…');setTimeout(function(){localPeopleTab()},1500)};
+ draw();
+}
+window.localPeopleTab=function(){_p28People();try{finder2()}catch(e){}};
+})();
+</script>
+
 </body></html>
