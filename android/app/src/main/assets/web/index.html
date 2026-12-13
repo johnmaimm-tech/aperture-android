@@ -2091,7 +2091,7 @@ async function trashTab(){if(window.ApertureMedia)return localTrashTab();A=await
 window.cloudItems=[];
 let CN={section:null,path:''};
 async function cloudTab(){
- $('body').innerHTML='<div style="padding:34px;text-align:center;color:var(--dim)">Loading cloud</div>';
+ $('body').innerHTML=(typeof skels==='function'?skels(8):'<div style="padding:34px;text-align:center;color:var(--dim)">Loading cloud…</div>');
  let d;try{d=await get('/api/cloud/album')}catch(e){
   $('body').innerHTML='<div class="empty"><div class="big">'+svg('i-cloud')+
    '</div><b>Could not load</b>'+esc(e.message)+'</div>';return}
@@ -2125,7 +2125,7 @@ async function cloudTab(){
  if(CN.section){
   h+='<div class="grid" id="cloudGrid">';
   window.cloudItems.forEach((it,i)=>{h+='<button class="t" data-id="'+it.id+'" data-n="'+i+'">'+
-   '<img loading="lazy" src="/thumb/'+it.id+'" alt="'+esc(it.name)+'">'+
+   '<img loading="lazy" src="'+API_BASE+'/thumb/'+it.id+'" alt="'+esc(it.name)+'">'+
    '<span class="pick">'+svg('i-check')+'</span></button>'});
   h+='</div>';
   h+='<div style="font-size:12px;color:var(--dim)">'+
