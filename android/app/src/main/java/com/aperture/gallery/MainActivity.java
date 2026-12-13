@@ -947,7 +947,6 @@ public class MainActivity extends Activity {
                 r.close();
             } catch (Exception ignored) {
             }
-            geoCities = cities;
             geoNames = names;
             Map<String, String> cm = new HashMap<>();
             try {
@@ -964,6 +963,7 @@ public class MainActivity extends Activity {
             } catch (Exception ignored) {
             }
             geoCountries = cm;
+            geoCities = cities;
         }
     }
 
@@ -980,11 +980,12 @@ public class MainActivity extends Activity {
             double d = dx * dx + dy * dy;
             if (d < bestD) { bestD = d; best = i; }
         }
-        if (best < 0 || bestD > 0.09) return "";
+        if (best < 0) return "";
         String[] parts = geoNames.get(best).split("\t");
         String country = geoCountries != null && geoCountries.containsKey(parts[1])
                 ? geoCountries.get(parts[1]) : parts[1];
-        return parts[0] + ", " + country;
+        String label = parts[0] + ", " + country;
+        return bestD > 0.09 ? "Near " + label : label;
     }
 
     private volatile String iaListJson = "[]";
@@ -1267,6 +1268,54 @@ public class MainActivity extends Activity {
         }).start();
     }
 
+    private void saveEditedBytes(byte[] bytes, String name) throws Exception {
+        String base = name.replaceAll("\\.[a-zA-Z0-9]+$", "");
+        if (base.trim().isEmpty()) base = "Aperture-edit";
+        if (Build.VERSION.SDK_INT >= 29) {
+            for (int attempt = 0; attempt < 60; attempt++) {
+                String disp = base + (attempt == 0 ? "" : "-" + attempt) + ".jpg";
+                Cursor ex = getContentResolver().query(
+                        MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+                        new String[]{MediaStore.MediaColumns._ID},
+                        MediaStore.MediaColumns.DISPLAY_NAME + "=?",
+                        new String[]{disp}, null);
+                boolean exists = ex != null && ex.moveToFirst();
+                if (ex != null) ex.close();
+                if (exists) continue;
+                ContentValues v = new ContentValues();
+                v.put(MediaStore.MediaColumns.DISPLAY_NAME, disp);
+                v.put(MediaStore.MediaColumns.MIME_TYPE, "image/jpeg");
+                v.put(MediaStore.MediaColumns.RELATIVE_PATH,
+                        Environment.DIRECTORY_PICTURES + "/Aperture");
+                v.put(MediaStore.MediaColumns.IS_PENDING, 1);
+                Uri dest = getContentResolver().insert(
+                        MediaStore.Images.Media.EXTERNAL_CONTENT_URI, v);
+                if (dest == null) throw new Exception("insert failed");
+                OutputStream out = getContentResolver().openOutputStream(dest);
+                if (out == null) throw new Exception("open failed");
+                out.write(bytes);
+                out.close();
+                v.clear();
+                v.put(MediaStore.MediaColumns.IS_PENDING, 0);
+                getContentResolver().update(dest, v, null, null);
+                return;
+            }
+            throw new Exception("no free name");
+        } else {
+            File dir = new File(Environment.getExternalStoragePublicDirectory(
+                    Environment.DIRECTORY_PICTURES), "Aperture");
+            dir.mkdirs();
+            File f = new File(dir, base + ".jpg");
+            int n = 1;
+            while (f.exists()) f = new File(dir, base + "-" + (n++) + ".jpg");
+            FileOutputStream out = new FileOutputStream(f);
+            out.write(bytes);
+            out.close();
+            android.media.MediaScannerConnection.scanFile(this,
+                    new String[]{f.getAbsolutePath()}, new String[]{"image/jpeg"}, null);
+        }
+    }
+
     private class MediaBridge {
 
         @JavascriptInterface
@@ -1351,6 +1400,43 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface
         public void reassignFace(int faceId, int personId) { faceEngine.reassignFace(faceId, personId); }
+
+        @JavascriptInterface
+        public void openInPlayer(String key) {
+            final Uri u = resolveUri(key);
+            if (u == null) { toast("Media unavailable"); return; }
+            final String type = getContentResolver().getType(u);
+            runOnUiThread(() -> {
+                try {
+                    Intent i = new Intent(Intent.ACTION_VIEW);
+                    i.setDataAndType(u, type == null ? "*/*" : type);
+                    i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                    startActivity(i);
+                } catch (Exception e) { toast("No player available"); }
+            });
+        }
+
+        @JavascriptInterface
+        public double getPersonThreshold(int id) { return faceEngine.getPersonThreshold(id); }
+
+        @JavascriptInterface
+        public void setPersonThreshold(int id, double t) { faceEngine.setPersonThreshold(id, t); }
+
+        @JavascriptInterface
+        public void saveEditedPhoto(String base64, String name) {
+            final String data = base64 == null ? "" : base64;
+            final String nm = (name == null || name.trim().isEmpty()) ? "Aperture-edit.jpg" : name.trim();
+            new Thread(() -> {
+                try {
+                    int comma = data.indexOf(',');
+                    byte[] bytes = android.util.Base64.decode(
+                            comma >= 0 ? data.substring(comma + 1) : data,
+                            android.util.Base64.DEFAULT);
+                    saveEditedBytes(bytes, nm);
+                    toast("Saved " + nm);
+                } catch (Exception e) { toast("Could not save edit"); }
+            }).start();
+        }
 
         @JavascriptInterface
         public void setImmersive(final boolean on) {
@@ -1557,6 +1643,7 @@ public class MainActivity extends Activity {
         settings.setJavaScriptCanOpenWindowsAutomatically(true);
         settings.setSupportMultipleWindows(false);
         settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
+        settings.setMediaPlaybackRequiresUserGesture(false);
 
         webView.addJavascriptInterface(new MediaBridge(), "ApertureMedia");
         faceEngine = new FaceEngine(this, () -> notifyPeople());

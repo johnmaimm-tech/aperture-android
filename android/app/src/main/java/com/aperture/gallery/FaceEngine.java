@@ -221,13 +221,14 @@ public class FaceEngine {
 
     private int assignPerson(float[] emb) {
         SQLiteDatabase d = db.getWritableDatabase();
-        int bestId = -1; float bestSim = THRESHOLD;
+        int bestId = -1; float bestSim = -1f;
         Cursor c = d.rawQuery("SELECT id, centroid FROM people", null);
         while (c.moveToNext()) {
             byte[] cb = c.getBlob(1);
             if (cb == null) continue;
             float sim = dot(emb, toFloats(cb));
-            if (sim > bestSim) { bestSim = sim; bestId = c.getInt(0); }
+            float need = thresholdOf(d, c.getInt(0));
+            if (sim > need && sim > bestSim) { bestSim = sim; bestId = c.getInt(0); }
         }
         c.close();
         if (bestId < 0) {
@@ -354,6 +355,7 @@ public class FaceEngine {
                 o.put("n", c.getInt(2));
                 int fid = c.getInt(3);
                 o.put("cover", fid > 0 ? "https://aperture.local/face/" + fid : "");
+                o.put("thr", thresholdOf(d, c.getInt(0)));
                 arr.put(o);
             }
             c.close();
@@ -446,6 +448,65 @@ public class FaceEngine {
         d.update("faces", u, "id=" + faceId, null);
         if (old >= 0 && old != personId) recompute(old);
         recompute(personId);
+    }
+
+    private final java.util.Map<Integer, Float> thrCache = new java.util.concurrent.ConcurrentHashMap<>();
+
+    private float thresholdOf(SQLiteDatabase d, int id) {
+        Float hit = thrCache.get(id);
+        if (hit != null) return hit;
+        try {
+            Cursor c = d.rawQuery("SELECT thr FROM person_prefs WHERE id=" + id, null);
+            float t = THRESHOLD;
+            if (c.moveToFirst() && !c.isNull(0)) t = (float) c.getDouble(0);
+            c.close();
+            thrCache.put(id, t);
+            return t;
+        } catch (Exception e) { return THRESHOLD; }
+    }
+
+    public double getPersonThreshold(int id) {
+        try { return thresholdOf(db.getReadableDatabase(), id); } catch (Exception e) { return THRESHOLD; }
+    }
+
+    public void setPersonThreshold(int id, double t) {
+        final float thr = (float) Math.max(0.40, Math.min(0.75, t));
+        exec.execute(() -> {
+            try {
+                SQLiteDatabase d = db.getWritableDatabase();
+                d.execSQL("CREATE TABLE IF NOT EXISTS person_prefs(id INTEGER PRIMARY KEY, thr REAL)");
+                ContentValues pv = new ContentValues();
+                pv.put("thr", thr);
+                d.insertWithOnConflict("person_prefs", null, pv, SQLiteDatabase.CONFLICT_REPLACE);
+                thrCache.put(id, thr);
+                java.util.List<Integer> ids = new java.util.ArrayList<>();
+                java.util.List<float[]> embs = new java.util.ArrayList<>();
+                Cursor c = d.rawQuery("SELECT id, emb FROM faces WHERE person_id=" + id, null);
+                while (c.moveToNext()) { ids.add(c.getInt(0)); embs.add(toFloats(c.getBlob(1))); }
+                c.close();
+                if (embs.isEmpty()) { callback.onPeopleUpdated(); return; }
+                float[] cen = new float[DIM];
+                for (float[] e : embs) for (int i = 0; i < DIM; i++) cen[i] += e[i];
+                normalize(cen);
+                java.util.List<Integer> out = new java.util.ArrayList<>();
+                for (int i = 0; i < embs.size(); i++)
+                    if (dot(embs.get(i), cen) < thr) out.add(ids.get(i));
+                for (int fid : out) {
+                    ContentValues u = new ContentValues();
+                    u.put("person_id", -1);
+                    d.update("faces", u, "id=" + fid, null);
+                }
+                recompute(id);
+                for (int i = 0; i < embs.size(); i++) {
+                    if (!out.contains(ids.get(i))) continue;
+                    int pid = assignPerson(embs.get(i));
+                    ContentValues u = new ContentValues();
+                    u.put("person_id", pid);
+                    d.update("faces", u, "id=" + ids.get(i), null);
+                }
+                callback.onPeopleUpdated();
+            } catch (Exception ignored) {}
+        });
     }
 
     public void clearAll() {

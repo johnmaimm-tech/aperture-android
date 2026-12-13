@@ -1035,7 +1035,7 @@ nav button[data-tab="trash"].on{background:linear-gradient(140deg,#fb7185,#e11d4
 <button class="ib" id="bSel" aria-label="Select"><svg><use href="#i-check"/></svg></button>
 <button class="ib" id="bStats" aria-label="Library"><svg><use href="#i-stats"/></svg></button>
 <button class="ib" id="bTheme" aria-label="Theme"><svg><use href="#i-moon"/></svg></button></header>
-<div id="search"><input id="q" placeholder="Search file names" enterkeyhint="search">
+<div id="search"><input id="q" placeholder="Search name, date (2024-07), place, video" enterkeyhint="search">
 <button class="chipbtn" id="qClear">Clear</button></div>
 <div id="controls">
 <div class="ctl"><label for="cSort">Sort</label><select id="cSort">
@@ -1215,7 +1215,7 @@ function empty(){
  if(S.tab==='trash')return '<div class="empty"><div class="big">'+svg('i-trash')+
   '</div><b>Trash is empty</b>Deleted items stay here '+(A?A.retention:30)+' days.</div>';
  if(S.q)return '<div class="empty"><div class="big">'+svg('i-search')+
-  '</div><b>No matches</b>Nothing named \u201c'+esc(S.q)+'\u201d.</div>';
+  '</div><b>No matches</b>Nothing for \u201c'+esc(S.q)+'\u201d.</div>';
  if(window.ApertureMedia)return '<div class="empty"><div class="big">'+svg('i-image')+
   '</div><b>No photos yet</b>Photos and videos you add will appear here automatically.</div>';
  return '<div class="empty"><div class="big">'+svg('i-image')+
@@ -1265,7 +1265,7 @@ async function loadMore(){
    if(vv==='person'&&!PERSON_MEDIA.has(String(it.id)))return false;
    if(S.kind&&S.kind!=='all'&&it.kind!==S.kind)return false;
    if(S.fav&&!FAV[it.id])return false;
-   if(query&&!String(it.name||'').toLowerCase().includes(query))return false;
+   if(query&&!(window.apMatch?window.apMatch(it,query):String(it.name||'').toLowerCase().includes(query)))return false;
    return true;
   });
 
@@ -1302,7 +1302,7 @@ async function loadMore(){
   const query=(S.q||'').toLowerCase();
   const filtered=T.filter(it=>{
    if(S.kind&&S.kind!=='all'&&it.kind!==S.kind)return false;
-   if(query&&!String(it.name||'').toLowerCase().includes(query))return false;
+   if(query&&!(window.apMatch?window.apMatch(it,query):String(it.name||'').toLowerCase().includes(query)))return false;
    return true;
   });
   const start=S.localOff||0;
@@ -1611,7 +1611,7 @@ function openLB(n){const it=S.items[n];if(!it)return;
   ?'<video src="'+url+'" poster="'+poster+'" controls playsinline></video>'
   :'<img src="'+url+'" alt="'+esc(it.name)+'">';
  lbApply();$('lb').classList.add('on');try{if(window.ApertureMedia)window.ApertureMedia.setImmersive(true)}catch(e){}}
-function closeLB(){const v=$('lbStage').querySelector('video');if(v)v.pause();
+function closeLB(){const v=$('lbStage').querySelector('video');if(v)v.pause();const x=$('lbExt');if(x)x.remove();
  $('lbStage').innerHTML='';$('lb').classList.remove('on');try{if(window.ApertureMedia)window.ApertureMedia.setImmersive(false)}catch(e){}}
 $('lbX').onclick=closeLB;
 $('lbPrev').onclick=()=>{if(LB.i>0)openLB(LB.i-1)};
@@ -1844,10 +1844,25 @@ function openFaceManager(id,name){
  let h='<h3>'+esc(name)+'</h3><div class="sub">'+faces.length+' faces · tap one to move it</div>'+
   '<div style="display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin:10px 0">';
  faces.forEach(f=>{h+='<button data-face="'+f.id+'" style="aspect-ratio:1;border-radius:10px;overflow:hidden;border:1px solid var(--line);padding:0;background:var(--s2)"><img src="https://aperture.local/face/'+f.id+'" style="width:100%;height:100%;object-fit:cover" loading="lazy"></button>'});
- h+='</div><div class="sheetbtns"><button id="fmX">Close</button></div>';
+ h+='</div><div class="sub" style="margin-top:10px"><b>Match strictness</b> - lower accepts more faces, higher keeps only very similar ones. Default 0.56.</div>'+
+  '<div style="display:flex;align-items:center;gap:10px;margin:6px 0 2px">'+
+  '<input type="range" id="fmThr" min="0.40" max="0.75" step="0.01" style="flex:1">'+
+  '<b id="fmThrV" style="min-width:44px;text-align:right">0.56</b></div>'+
+  '<div class="sheetbtns"><button class="p" id="fmThrGo">Apply &amp; re-check</button><button id="fmX">Close</button></div>';
  sheet(h);
  $('fmX').onclick=closeSheet;
  $$('#sheet [data-face]').forEach(b=>b.onclick=()=>openFaceActions(+b.dataset.face,id,name));
+ try{
+  var cur=0.56;try{cur=+window.ApertureMedia.getPersonThreshold(id)||0.56}catch(e){}
+  var sl=$('fmThr'),vv=$('fmThrV');
+  sl.value=cur.toFixed(2);vv.textContent=cur.toFixed(2);
+  sl.oninput=function(){vv.textContent=(+sl.value).toFixed(2)};
+  $('fmThrGo').onclick=function(){
+   try{window.ApertureMedia.setPersonThreshold(id,+sl.value)}catch(e){}
+   closeSheet();toast('Re-checking faces...');
+   setTimeout(function(){afterFaceChange(id);if(S.tab==='people')localPeopleTab()},1500);
+  };
+ }catch(e){}
 }
 function openFaceActions(faceId,personId,name){
  let people=[];try{people=JSON.parse(window.ApertureMedia.getPeople()||'[]')}catch(e){}
@@ -1941,7 +1956,7 @@ async function placesTab(){
  list.forEach(c=>{
   const la=c.lat/c.n,lo=c.lon/c.n;let nm='';
   try{nm=window.ApertureMedia.placeName(la,lo)||''}catch(e){}
-  c.name=nm||(la.toFixed(3)+', '+lo.toFixed(3));
+  c.name=nm||'Unnamed area';
  });
  let h='';
  if(!withgps&&nogps)h+='<div class="banner">'+svg('i-place')+'<div style="flex:1"><b>Finding locations…</b> Reading GPS from your photos, on-device.</div></div>';
@@ -1953,7 +1968,7 @@ async function placesTab(){
  });
  if(nogps)h+='<button class="card" data-pl="__nogps" data-pn="No location"><div class="ico">'+svg('i-place')+'</div><div class="m"><b>No location</b><small>No GPS metadata</small></div><span class="n">'+nogps+'</span></button>';
  h+='</div>';
- if(!L.length)h='<div class="empty"><div class="big">'+svg('i-place')+'</div><b>No photos yet</b>Photos with location data will be grouped here.</div>';
+ if(!L.length)h='<div class="empty apPlacesEmpty"><div class="big">'+svg('i-place')+'</div><b>No photos yet</b>Photos with location data will be grouped here.</div>';
  $('head').innerHTML=h;
  $('status').innerHTML='';
  $$('#head [data-pl]').forEach(c=>c.onclick=()=>{
@@ -2933,7 +2948,8 @@ function localAlbumsTab(){
   h+='<div class="h"><b>Library</b><span class="ln"></span><span class="ct">'+L.length+' items · '+kb(bytes)+'</span></div><div class="cards">'+
    '<button class="card" data-lv="all"><div class="ico">'+svg('i-grid')+'</div><div class="m"><b>All photos and videos</b><small>Everything on this phone</small></div><span class="n">'+L.length+'</span></button>'+
    '<button class="card" data-lv="videos"><div class="ico">'+svg('i-play')+'</div><div class="m"><b>Videos</b><small>Clips and recordings</small></div><span class="n">'+vids+'</span></button>'+
-   '<button class="card" data-lv="fav"><div class="ico">'+svg('i-star')+'</div><div class="m"><b>Favourites</b><small>Starred on this phone</small></div><span class="n">'+favs+'</span></button></div>';
+   '<button class="card" data-lv="fav"><div class="ico">'+svg('i-star')+'</div><div class="m"><b>Favourites</b><small>Starred on this phone</small></div><span class="n">'+favs+'</span></button>'+
+  '<button class="card" id="dupCard"><div class="ico">'+svg('i-grid')+'</div><div class="m"><b>Duplicates</b><small>Find and clean copies</small></div></button></div>';
  }
  const kids=[...cur.children.values()].map(function(c){return{c:c,col:collapse(c)}}).sort(function(a,b){return b.c._n-a.c._n});
  if(kids.length){
@@ -4214,14 +4230,43 @@ window.localPeopleTab=function(){_p28People();try{finder2()}catch(e){}};
 <script>
 (function(){
 if(window._apPhase29)return;window._apPhase29=true;
-var _p29LB=window.openLB;
+var _p30LB=window.openLB;
 window.openLB=function(n){
+ var it=S.items&&S.items[n];
  try{
-  var it=S.items&&S.items[n];
-  if(it&&window.ApertureMedia&&it.content_url){it.full_url=it.content_url;}
+  if(it&&String(it.id).indexOf('phone_')===0){
+   it.full_url='https://aperture.local/media/'+String(it.id).replace(/^phone_/,'');
+  }
  }catch(e){}
- return _p29LB(n);
+ _p30LB(n);
+ try{apStageUpgrade(it,n)}catch(e){}
 };
+function apStageUpgrade(it,n){
+ if(!it||String(it.id).indexOf('phone_')!==0)return;
+ var key=String(it.id).replace(/^phone_/,'');
+ var stage=$('lbStage');var el=stage.firstElementChild;if(!el)return;
+ var old=$('lbExt');if(old)old.remove();
+ if(it.kind==='video'){
+  el.setAttribute('poster',it.thumb_url||('https://aperture.local/thumb/'+key));
+  el.setAttribute('preload','auto');
+  var top=document.querySelector('#lb .top');
+  if(top){
+   var b=document.createElement('button');b.id='lbExt';b.className='ib';b.title='Open in player';
+   b.innerHTML=svg('i-play');
+   b.onclick=function(){try{window.ApertureMedia.openInPlayer(key)}catch(e){}};
+   var act=$('lbAct');top.insertBefore(b,act);
+  }
+  try{var p=el.play();if(p&&p.catch)p.catch(function(){})}catch(e){}
+  el.addEventListener('error',function(){toast('Cannot play here - use the player button up top','warn')},{once:true});
+ }else{
+  var thumb=it.thumb_url||('https://aperture.local/thumb/'+key);
+  var full=it.full_url;
+  el.src=thumb;
+  var pre=new Image();
+  pre.onload=function(){if(LB.i===n&&stage.firstElementChild===el)el.src=full;};
+  pre.src=full;
+ }
+}
 var _p29People=window.localPeopleTab;
 function addMerge(){
  var f=$('apFinder');if(!f||document.getElementById('apMerge'))return;
@@ -4238,6 +4283,409 @@ function addMerge(){
  };
 }
 window.localPeopleTab=function(){_p29People();try{addMerge()}catch(e){}};
+})();
+</script>
+
+<style>
+#head .card[data-pl] .ico{width:30px!important;height:30px!important;flex:0 0 30px!important;border-radius:9px!important}
+#head .card[data-pl] .ico svg{width:15px!important;height:15px!important}
+.apPlacesEmpty .big{width:40px!important;height:40px!important}
+.apPlacesEmpty .big svg{width:19px!important;height:19px!important}
+#dupList .t{position:relative}
+#dupList .badge{position:absolute;left:4px;top:4px;z-index:2}
+#apEd{position:fixed;inset:0;z-index:300;background:var(--s1);display:flex;flex-direction:column}
+#apEd .edTop{display:flex;align-items:center;gap:10px;padding:10px 12px;border-bottom:1px solid var(--line)}
+#apEd .edTop b{flex:1;font-size:14px}
+#edWrap{flex:1;display:grid;place-items:center;overflow:hidden;touch-action:none;min-height:120px}
+#edCv{background:#000;box-shadow:0 4px 18px rgba(0,0,0,.35)}
+.edCtl{padding:8px 12px calc(12px + env(safe-area-inset-bottom));border-top:1px solid var(--line);display:flex;flex-direction:column;gap:8px}
+.edRow{display:flex;gap:6px;overflow-x:auto;align-items:center}
+.edRow button{flex:0 0 auto;min-height:34px;padding:6px 12px;border-radius:10px;border:1px solid var(--line);background:var(--s2);color:inherit;font-size:12px;display:flex;align-items:center;gap:6px}
+.edRow button.on{background:linear-gradient(140deg,#6f8bff,#a07cff);color:#fff;border-color:transparent}
+.edRow button svg{width:14px;height:14px}
+.edSl{display:flex;align-items:center;gap:10px;font-size:12px;color:var(--dim)}
+.edSl label{width:64px;flex:0 0 auto}
+.edSl input{flex:1}
+</style>
+
+<script>
+(function(){
+if(window._apPhase30)return;window._apPhase30=true;
+
+/* ---- smart search: name / date / place / kind ---- */
+var _apQCache={q:null,p:null};
+var MONTHS=['january','february','march','april','may','june','july','august','september','october','november','december'];
+var MONTHS3=['jan','feb','mar','apr','may','jun','jul','aug','sep','oct','nov','dec'];
+function dayStart(d){return new Date(d.getFullYear(),d.getMonth(),d.getDate()).getTime()/1000}
+function apParseQ(q){
+ if(_apQCache.q===q)return _apQCache.p;
+ var tokens=String(q||'').toLowerCase().trim().split(/\s+/);
+ var p={kind:null,from:0,to:0,text:[]};
+ var now=new Date();
+ for(var i=0;i<tokens.length;i++){
+  var t=tokens[i];var used=false;
+  if(!t)continue;
+  if(t==='video'||t==='videos'){p.kind='video';used=true}
+  else if(t==='photo'||t==='photos'||t==='image'||t==='images'){p.kind='image';used=true}
+  else if(t==='today'){p.from=dayStart(now);p.to=p.from+86400;used=true}
+  else if(t==='yesterday'){p.from=dayStart(now)-86400;p.to=p.from+86400;used=true}
+  else if((t==='this'||t==='last')&&i+1<tokens.length){
+   var u=tokens[i+1];var d0=null;var ok=true;
+   if(u==='week'){d0=new Date(now);var dow=(now.getDay()+6)%7;d0.setDate(now.getDate()-dow);if(t==='last')d0.setDate(d0.getDate()-7);p.from=dayStart(d0);p.to=p.from+7*86400}
+   else if(u==='month'){d0=new Date(now.getFullYear(),now.getMonth()+(t==='last'?-1:0),1);p.from=dayStart(d0);p.to=dayStart(new Date(d0.getFullYear(),d0.getMonth()+1,1))}
+   else if(u==='year'){d0=new Date(now.getFullYear()+(t==='last'?-1:0),0,1);p.from=dayStart(d0);p.to=dayStart(new Date(d0.getFullYear()+1,0,1))}
+   else ok=false;
+   if(ok){i++;used=true}
+  }
+  if(!used&&/^(19|20)\d{2}(-\d{1,2})?(-\d{1,2})?$/.test(t)){
+   var parts=t.split('-');var y=+parts[0];var mo=parts.length>1?+parts[1]-1:0;var dd=parts.length>2?+parts[2]:1;
+   if(mo>=0&&mo<12&&dd>=1&&dd<=31){
+    if(parts.length===1){p.from=dayStart(new Date(y,0,1));p.to=dayStart(new Date(y+1,0,1))}
+    else if(parts.length===2){p.from=dayStart(new Date(y,mo,1));p.to=dayStart(new Date(y,mo+1,1))}
+    else{p.from=dayStart(new Date(y,mo,dd));p.to=p.from+86400}
+    used=true;
+   }
+  }
+  if(!used){
+   var mi=MONTHS.indexOf(t);if(mi<0)mi=MONTHS3.indexOf(t);
+   if(mi>=0){
+    var yr=now.getFullYear();
+    if(i+1<tokens.length&&/^(19|20)\d{2}$/.test(tokens[i+1])){yr=+tokens[i+1];i++}
+    p.from=dayStart(new Date(yr,mi,1));p.to=dayStart(new Date(yr,mi+1,1));used=true;
+   }
+  }
+  if(!used)p.text.push(t);
+ }
+ _apQCache={q:q,p:p};return p;
+}
+var _apCellNames={};
+function apPlaceName(it){
+ try{
+  if(!window.ApertureMedia)return '';
+  if(!Object.keys(PLACES).length)loadPlaces();
+  var k=placeKey(it);if(!k)return '';
+  if(_apCellNames[k]!==undefined)return _apCellNames[k];
+  var p=PLACES[String(it.id).replace(/^phone_/,'')];
+  var nm='';try{nm=window.ApertureMedia.placeName(p.lat,p.lon)||''}catch(e){}
+  _apCellNames[k]=nm;return nm;
+ }catch(e){return ''}
+}
+window.apMatch=function(it,q){
+ var p=apParseQ(q);
+ if(p.kind&&it.kind!==p.kind)return false;
+ var ta=+it.taken_at||0;
+ if(p.from&&!(ta>=p.from&&ta<p.to))return false;
+ if(!p.text.length)return true;
+ var name=String(it.name||'').toLowerCase();
+ var app=String(it.app||it.bucket||'').toLowerCase();
+ var pn=null;
+ for(var i=0;i<p.text.length;i++){
+  var t=p.text[i];
+  if(name.indexOf(t)>=0||app.indexOf(t)>=0)continue;
+  if(pn===null)pn=apPlaceName(it).toLowerCase();
+  if(pn&&pn.indexOf(t)>=0)continue;
+  return false;
+ }
+ return true;
+};
+
+/* ---- duplicate finder ---- */
+function apHam(a,b){
+ var pa=a.split(':'),pb=b.split(':');
+ var x=((+pa[0])^(+pb[0]))>>>0,y=((+pa[1])^(+pb[1]))>>>0;var n=0;
+ while(x){n+=x&1;x>>>=1}
+ while(y){n+=y&1;y>>>=1}
+ return n;
+}
+window.apDupes=async function(){
+ var L=(window._apLocalMedia||[]).filter(function(it){return it.kind!=='video'&&String(it.id).indexOf('phone_')===0});
+ if(!L.length){toast('No photos to check','warn');return}
+ setTitle('Duplicates','Finding similar photos');
+ $('head').innerHTML='';$('body').innerHTML='';$('status').innerHTML='';
+ var cache={};try{cache=JSON.parse(localStorage.getItem('aperture.dh.v1')||'{}')}catch(e){cache={}}
+ var hashes=new Array(L.length);
+ var cv=document.createElement('canvas');cv.width=9;cv.height=8;
+ var cx=cv.getContext('2d');
+ function dhash(img){
+  cx.drawImage(img,0,0,9,8);
+  var d=cx.getImageData(0,0,9,8).data;
+  var hi=0,lo=0;
+  for(var r=0;r<8;r++)for(var c=0;c<8;c++){
+   var i=(r*9+c)*4,j=(r*9+c+1)*4;
+   var g1=d[i]*0.299+d[i+1]*0.587+d[i+2]*0.114;
+   var g2=d[j]*0.299+d[j+1]*0.587+d[j+2]*0.114;
+   var bit=g1>g2?1:0;var b=r*8+c;
+   if(b<32)hi=(hi*2+bit)>>>0;else lo=(lo*2+bit)>>>0;
+  }
+  return hi+':'+lo;
+ }
+ function loadImg(url){return new Promise(function(res,rej){var im=new Image();im.onload=function(){res(im)};im.onerror=function(){rej(new Error('load'))};im.src=url})}
+ prog.start(L.length,'Finding duplicates');
+ var idx=0;
+ async function worker(){
+  while(idx<L.length){
+   var i=idx++;var it=L[i];
+   var ck=String(it.id)+'_'+(it.modified||0);
+   if(cache[ck]){hashes[i]=cache[ck];prog.ok();continue}
+   try{
+    var im=await loadImg(it.thumb_url||('https://aperture.local/thumb/'+String(it.id).replace(/^phone_/,'')));
+    var h=dhash(im);hashes[i]=h;cache[ck]=h;prog.ok();
+   }catch(e){hashes[i]=null;prog.fail(it.name,'thumb')}
+  }
+ }
+ var ws=[];for(var w=0;w<6;w++)ws.push(worker());
+ await Promise.all(ws);
+ var parent={};
+ function find(x){while(parent[x]!==x){parent[x]=parent[parent[x]];x=parent[x]}return x}
+ function union(a,b){var ra=find(a),rb=find(b);if(ra!==rb)parent[ra]=rb}
+ var bands=[];for(var b=0;b<8;b++)bands.push({});
+ for(var i=0;i<L.length;i++){
+  var h=hashes[i];if(!h)continue;
+  parent[i]=i;
+  if(i%500===0)await new Promise(function(r){setTimeout(r,0)});
+  var pa=h.split(':');var hi=+pa[0],lo=+pa[1];
+  for(var b=0;b<8;b++){
+   var byte=b<4?((hi>>>((3-b)*8))&255):((lo>>>((7-b)*8))&255);
+   var k=b+'_'+byte;
+   var arr=bands[b][k]||(bands[b][k]=[]);
+   var lim=arr.length>500?arr.length-500:0;
+   for(var j=lim;j<arr.length;j++){if(apHam(hashes[arr[j]],h)<=6)union(arr[j],i)}
+   arr.push(i);
+  }
+ }
+ var groups={};
+ for(var key in parent){var r=find(+key);(groups[r]=groups[r]||[]).push(+key)}
+ var gs=[];
+ for(var r2 in groups){if(groups[r2].length>1)gs.push(groups[r2].map(function(i){return L[i]}))}
+ gs.sort(function(a,b){return b.length-a.length});
+ var ck2=Object.keys(cache);
+ if(ck2.length>9000){var keep={};ck2.slice(ck2.length-6000).forEach(function(k){keep[k]=cache[k]});cache=keep}
+ try{localStorage.setItem('aperture.dh.v1',JSON.stringify(cache))}catch(e){}
+ prog.done(gs.length?gs.length+' duplicate groups':'No duplicates');
+ apDupRender(gs);
+};
+function apDupRender(gs){
+ var marked=new Set();
+ function bestOf(g){var b=g[0];g.forEach(function(it){if((it.size||0)>(b.size||0))b=it});return b}
+ gs.forEach(function(g){var best=bestOf(g);g.forEach(function(it){if(it!==best)marked.add(String(it.id))})});
+ $('head').innerHTML='<div class="banner">'+svg('i-grid')+'<div style="flex:1"><b>'+gs.length+' duplicate group'+(gs.length===1?'':'s')+'</b>Best copy is kept - tap tiles to change, then trash the rest.</div><button class="chipbtn" id="dupBack">Done</button></div><div id="dupList"></div>';
+ if(!gs.length)$('head').innerHTML+='<div class="empty"><div class="big">'+svg('i-check')+'</div><b>No duplicates found</b>Your library looks clean.</div>';
+ $('dupBack').onclick=function(){go('albums')};
+ var list=$('dupList');
+ function draw(){
+  var hh='';
+  gs.forEach(function(g,gi){
+   hh+='<div class="h"><b>Group '+(gi+1)+'</b><span class="ln"></span><span class="ct">'+g.length+' copies</span></div><div class="grid fixed">';
+   g.forEach(function(it){
+    var keep=!marked.has(String(it.id));
+    hh+='<div class="cell"><button class="t'+(keep?'':' on')+'" data-dup="'+esc(String(it.id))+'">'+
+     '<img loading="lazy" src="'+(it.thumb_url||'')+'" alt="">'+
+     '<span class="badge'+(keep?'':' c')+'">'+(keep?'KEEP':'TRASH')+'</span>'+
+     '</button><div class="cap">'+kb(it.size||0)+'<small>'+esc(it.name)+'</small></div></div>';
+   });
+   hh+='</div><div class="sheetbtns" style="margin:6px 0 14px"><button class="p" data-dgo="'+gi+'">Trash marked copies</button></div>';
+  });
+  list.innerHTML=hh;
+  list.querySelectorAll('[data-dup]').forEach(function(b){
+   b.onclick=function(){var id=b.getAttribute('data-dup');if(marked.has(id))marked.delete(id);else marked.add(id);draw()};
+  });
+  list.querySelectorAll('[data-dgo]').forEach(function(b){
+   b.onclick=function(){
+    var gi=+b.getAttribute('data-dgo');var g=gs[gi];
+    var ids=g.filter(function(it){return marked.has(String(it.id))}).map(function(it){return it.id});
+    if(!ids.length){toast('Nothing marked in this group','warn');return}
+    if(!confirm('Move '+ids.length+' cop'+(ids.length===1?'y':'ies')+' to Trash? You can restore from Trash.'))return;
+    trashSel(ids);
+    ids.forEach(function(id){marked.delete(String(id));window._apLocalMedia=(window._apLocalMedia||[]).filter(function(x){return String(x.id)!==String(id)})});
+    gs[gi]=g.filter(function(it){return ids.indexOf(it.id)<0});
+    gs=gs.filter(function(g2){return g2.length>1});
+    draw();
+   };
+  });
+ }
+ draw();
+}
+
+/* ---- photo editor ---- */
+var ED={id:null,it:null,img:null,rot:0,flip:false,aspect:0,preset:'none',br:100,ct:100,sa:100,scale:1,ox:0,oy:0,pts:new Map(),d0:0,s0:1,frameW:0,frameH:0,base:1};
+var PRESETS={none:'',mono:'grayscale(1)',sepia:'sepia(0.8)',warm:'sepia(0.25) saturate(1.25) hue-rotate(-12deg)',cool:'saturate(1.1) hue-rotate(14deg) brightness(1.03)',vivid:'saturate(1.5) contrast(1.08)',fade:'contrast(0.88) brightness(1.08) saturate(0.8)'};
+function edFilter(){
+ var f=[];
+ if(PRESETS[ED.preset])f.push(PRESETS[ED.preset]);
+ if(ED.br!==100)f.push('brightness('+(ED.br/100)+')');
+ if(ED.ct!==100)f.push('contrast('+(ED.ct/100)+')');
+ if(ED.sa!==100)f.push('saturate('+(ED.sa/100)+')');
+ return f.join(' ')||'none';
+}
+function edDims(){
+ var w=ED.img.naturalWidth||ED.img.width,h=ED.img.naturalHeight||ED.img.height;
+ var rw=(ED.rot%180)?h:w,rh=(ED.rot%180)?w:h;
+ return {w:w,h:h,rw:rw,rh:rh};
+}
+function edClamp(){
+ var d=edDims();var tot=ED.base*ED.scale;
+ var mx=Math.max(0,(d.rw*tot-ED.frameW)/2),my=Math.max(0,(d.rh*tot-ED.frameH)/2);
+ ED.ox=Math.max(-mx,Math.min(mx,ED.ox));
+ ED.oy=Math.max(-my,Math.min(my,ED.oy));
+}
+function edDraw(){
+ var cv=$('edCv');if(!cv||!ED.img)return;
+ var ctx=cv.getContext('2d');var d=edDims();var tot=ED.base*ED.scale;
+ ctx.save();
+ ctx.clearRect(0,0,cv.width,cv.height);
+ try{ctx.filter=edFilter()}catch(e){}
+ ctx.translate(ED.frameW/2+ED.ox,ED.frameH/2+ED.oy);
+ ctx.rotate(ED.rot*Math.PI/180);
+ if(ED.flip)ctx.scale(-1,1);
+ ctx.drawImage(ED.img,-d.w*tot/2,-d.h*tot/2,d.w*tot,d.h*tot);
+ ctx.restore();
+}
+function edLayout(){
+ var wrap=$('edWrap');if(!wrap||!ED.img)return;
+ var d=edDims();
+ var aw=Math.max(60,wrap.clientWidth-16),ah=Math.max(60,wrap.clientHeight-16);
+ var ar=ED.aspect||(d.rw/d.rh);
+ var fw=aw,fh=aw/ar;
+ if(fh>ah){fh=ah;fw=ah*ar}
+ ED.frameW=Math.max(40,Math.floor(fw));ED.frameH=Math.max(40,Math.floor(fh));
+ ED.base=Math.max(ED.frameW/d.rw,ED.frameH/d.rh);
+ if(!ED.aspect){ED.scale=1;ED.ox=0;ED.oy=0}
+ edClamp();
+ var cv=$('edCv');cv.width=ED.frameW;cv.height=ED.frameH;
+ cv.style.width=ED.frameW+'px';cv.style.height=ED.frameH+'px';
+ edDraw();
+}
+function edClose(){var ov=$('apEd');if(ov)ov.remove();ED.img=null;ED.pts.clear()}
+function edSave(){
+ if(!ED.img){toast('Still loading...','warn');return}
+ var d=edDims();var tot=ED.base*ED.scale;
+ var cropW=ED.frameW/tot,cropH=ED.frameH/tot;
+ var cx0=d.rw/2-ED.ox/tot-cropW/2,cy0=d.rh/2-ED.oy/tot-cropH/2;
+ var k=Math.min(1,4096/Math.max(cropW,cropH));
+ var ow=Math.max(1,Math.round(cropW*k)),oh=Math.max(1,Math.round(cropH*k));
+ var out=document.createElement('canvas');out.width=ow;out.height=oh;
+ var ctx=out.getContext('2d');
+ try{ctx.filter=edFilter()}catch(e){}
+ ctx.scale(k,k);
+ ctx.translate(-cx0,-cy0);
+ ctx.translate(d.rw/2,d.rh/2);
+ ctx.rotate(ED.rot*Math.PI/180);
+ if(ED.flip)ctx.scale(-1,1);
+ ctx.drawImage(ED.img,-d.w/2,-d.h/2);
+ var name=String(ED.it.name||'photo.jpg').replace(/\.[a-z0-9]+$/i,'')+'-edited.jpg';
+ toast('Saving copy...');
+ out.toBlob(function(blob){
+  if(!blob){toast('Could not export edit','bad');return}
+  var rd=new FileReader();
+  rd.onload=function(){
+   try{window.ApertureMedia.saveEditedPhoto(String(rd.result),name)}catch(e){toast('Save bridge missing','bad');return}
+   edClose();
+   setTimeout(function(){window._apLocalMedia=null;if(S.tab==='photos')reset()},1600);
+  };
+  rd.readAsDataURL(blob);
+ },'image/jpeg',0.92);
+}
+function apEdit(id){
+ var it=(window._apLocalMedia||[]).find(function(x){return String(x.id)===String(id)});
+ if(!it){toast('Photo not found','warn');return}
+ if(it.kind==='video'){toast('Only photos can be edited','warn');return}
+ ED.id=String(id);ED.it=it;ED.rot=0;ED.flip=false;ED.aspect=0;ED.preset='none';
+ ED.br=100;ED.ct=100;ED.sa=100;ED.scale=1;ED.ox=0;ED.oy=0;ED.pts.clear();ED.img=null;
+ var key=String(id).replace(/^phone_/,'');
+ var ov=document.createElement('div');ov.id='apEd';
+ ov.innerHTML='<div class="edTop"><button class="ib" id="edX">'+svg('i-close')+'</button><b>Edit photo</b><button class="chipbtn p" id="edSave">Save copy</button></div>'+
+  '<div id="edWrap"><canvas id="edCv"></canvas></div>'+
+  '<div class="edCtl">'+
+  '<div class="edRow" id="edAspects"><button data-a="0" class="on">Original</button><button data-a="1">1:1</button><button data-a="1.3333">4:3</button><button data-a="1.7778">16:9</button></div>'+
+  '<div class="edRow" id="edFilters"><button data-f="none" class="on">Original</button><button data-f="mono">Mono</button><button data-f="sepia">Sepia</button><button data-f="warm">Warm</button><button data-f="cool">Cool</button><button data-f="vivid">Vivid</button><button data-f="fade">Fade</button></div>'+
+  '<div class="edRow"><button id="edRL">'+svg('i-refresh')+'Rotate</button><button id="edFlip">Flip</button><span style="flex:1"></span><span style="font-size:11px;color:var(--dim)">Drag to frame, pinch to zoom</span></div>'+
+  '<div class="edSl"><label>Bright</label><input type="range" id="edBr" min="50" max="150" value="100"></div>'+
+  '<div class="edSl"><label>Contrast</label><input type="range" id="edCt" min="50" max="150" value="100"></div>'+
+  '<div class="edSl"><label>Saturate</label><input type="range" id="edSa" min="0" max="200" value="100"></div>'+
+  '</div>';
+ document.body.appendChild(ov);
+ $('edX').onclick=edClose;
+ $('edRL').onclick=function(){ED.rot=(ED.rot+90)%360;edLayout()};
+ $('edFlip').onclick=function(){ED.flip=!ED.flip;edDraw()};
+ $$('#edAspects button').forEach(function(b){b.onclick=function(){
+  ED.aspect=+b.dataset.a;ED.scale=1;ED.ox=0;ED.oy=0;
+  $$('#edAspects button').forEach(function(x){x.classList.toggle('on',x===b)});
+  edLayout();
+ }});
+ $$('#edFilters button').forEach(function(b){b.onclick=function(){
+  ED.preset=b.dataset.f;
+  $$('#edFilters button').forEach(function(x){x.classList.toggle('on',x===b)});
+  edDraw();
+ }});
+ $('edBr').oninput=function(){ED.br=+this.value;edDraw()};
+ $('edCt').oninput=function(){ED.ct=+this.value;edDraw()};
+ $('edSa').oninput=function(){ED.sa=+this.value;edDraw()};
+ var cv=$('edCv');
+ cv.addEventListener('pointerdown',function(e){
+  cv.setPointerCapture(e.pointerId);
+  ED.pts.set(e.pointerId,{x:e.clientX,y:e.clientY});
+  if(ED.pts.size===2){var ps=[...ED.pts.values()];ED.d0=Math.hypot(ps[0].x-ps[1].x,ps[0].y-ps[1].y)||1;ED.s0=ED.scale}
+ });
+ cv.addEventListener('pointermove',function(e){
+  var p=ED.pts.get(e.pointerId);if(!p)return;
+  var dx=e.clientX-p.x,dy=e.clientY-p.y;p.x=e.clientX;p.y=e.clientY;
+  if(ED.pts.size===2){var ps=[...ED.pts.values()];ED.scale=Math.max(1,Math.min(6,ED.s0*(Math.hypot(ps[0].x-ps[1].x,ps[0].y-ps[1].y)/ED.d0)))}
+  else if(ED.scale>1||ED.aspect){ED.ox+=dx;ED.oy+=dy}
+  edClamp();edDraw();
+ });
+ function up(e){ED.pts.delete(e.pointerId)}
+ cv.addEventListener('pointerup',up);cv.addEventListener('pointercancel',up);
+ $('edSave').onclick=edSave;
+ var probe=document.createElement('canvas').getContext('2d');
+ if(typeof probe.filter!=='string'){
+  var fr=$('edFilters');if(fr)fr.style.display='none';
+  ['edBr','edCt','edSa'].forEach(function(i2){var el=$(i2);if(el&&el.parentNode)el.parentNode.style.display='none'});
+  toast('Filters need a newer WebView - crop and rotate still work','warn');
+ }
+ var thumb=new Image();
+ thumb.onload=function(){if(ED.id===String(id)&&!ED.img){ED.img=thumb;edLayout()}};
+ thumb.src=it.thumb_url||('https://aperture.local/thumb/'+key);
+ var full=new Image();
+ full.onload=function(){if(ED.id===String(id)){ED.img=full;edLayout()}};
+ full.onerror=function(){if(!ED.img)toast('Could not load photo','bad')};
+ full.src='https://aperture.local/media/'+key;
+}
+
+/* ---- Duplicates card wiring (delegated; survives Albums rewrites) ---- */
+document.addEventListener('click',function(e){
+ var t=e.target;var c=t&&t.closest?t.closest('#dupCard'):null;
+ if(c){e.preventDefault();window.apDupes()}
+},false);
+
+/* ---- entries: Edit button, back handling ---- */
+var _p30Sel=window.selBar;
+window.selBar=function(){
+ _p30Sel();
+ try{
+  var b=$('selbar');if(!b)return;
+  if(S.tab==='photos'&&S.sel.size===1&&!b.querySelector('[data-act="edit"]')){
+   var id=[...S.sel][0];
+   var it=(window._apLocalMedia||[]).find(function(x){return String(x.id)===String(id)});
+   if(it&&it.kind!=='video'&&String(id).indexOf('phone_')===0){
+    var all=b.querySelector('[data-act="all"]');
+    var btn=document.createElement('button');btn.type='button';btn.setAttribute('data-act','edit');
+    btn.innerHTML=svg('i-edit')+'<span>Edit</span>';
+    if(all)all.parentNode.insertBefore(btn,all);else b.appendChild(btn);
+   }
+  }
+ }catch(e){}
+};
+var _p30Act=window.doAct;
+window.doAct=function(a){
+ if(a==='edit'){var id=[...S.sel][0];if(id)apEdit(String(id));return}
+ return _p30Act(a);
+};
+var _p30Back=window.apertureBack;
+window.apertureBack=function(){
+ if($('apEd')){edClose();return true}
+ if($('dupList')){go('albums');return true}
+ return _p30Back();
+};
 })();
 </script>
 
