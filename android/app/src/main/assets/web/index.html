@@ -953,6 +953,15 @@ nav button[data-tab="trash"].on{background:linear-gradient(140deg,#fb7185,#e11d4
 .apgrid{grid-template-columns:repeat(auto-fill,minmax(120px,1fr))!important}
 </style>
 
+<style>
+.cards{grid-template-columns:repeat(2,minmax(0,1fr))!important;gap:10px!important;align-items:stretch!important}
+.cards>.card{min-height:96px!important;height:auto!important;padding:14px!important;flex-direction:row!important;align-items:center!important}
+.card .ico{width:46px!important;height:46px!important;flex:0 0 46px!important;border-radius:13px!important}
+.card .m b{font-size:15px}
+.card .m small{font-size:11.5px}
+.card .n{font-size:15px}
+</style>
+
 </head><body>
 <svg class="sprite" aria-hidden="true"><defs>
 <symbol id="i-back" viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></symbol>
@@ -3186,6 +3195,119 @@ window.cloudDeleteCloud=function(ids){
 };
 window.cloudDeletePhone=function(){toast('Use Trash for phone copies; Archive keeps the cloud copy','warn')};
 window.cloudMoveSelected=function(){toast('Folder move is not available in direct mode','warn')};
+})();
+</script>
+
+<script>
+(function(){
+if(window._apPhase13)return;window._apPhase13=true;
+var _p13PrevAlbums=window.localAlbumsTab;
+function _apIcon(a){var l=String(a).toLowerCase();
+ if(l.indexOf('movie')>=0||l.indexOf('record')>=0||l.indexOf('video')>=0)return 'i-play';
+ if(l.indexOf('download')>=0)return 'i-dl';
+ if(l.indexOf('whatsapp')>=0||l.indexOf('messenger')>=0||l.indexOf('telegram')>=0)return 'i-phone';
+ if(l.indexOf('camera')>=0||l.indexOf('screenshot')>=0||l.indexOf('picture')>=0||l.indexOf('snap')>=0||l.indexOf('face')>=0||l.indexOf('insta')>=0)return 'i-image';
+ return 'i-folder';}
+function _ap13Albums(){
+ if(!window.ApertureMedia)return _p13PrevAlbums();
+ if(window.ApertureMedia.hasPermission&&!window.ApertureMedia.hasPermission()){
+  $('head').innerHTML='<div class="empty"><div class="big">'+svg('i-image')+'</div><b>Allow access to your photos</b><button class="chipbtn p" id="permBtn2">Allow access</button></div>';
+  var pb=$('permBtn2');if(pb)pb.onclick=function(){window.ApertureMedia.requestPermission()};
+  $('body').innerHTML='';$('status').innerHTML='';return;
+ }
+ var L=window._apLocalMedia;
+ if(!Array.isArray(L)){try{L=JSON.parse(window.ApertureMedia.getMedia()||'[]')}catch(e){L=[]}if(!Array.isArray(L))L=[];window._apLocalMedia=L}
+ syncLocalFavs();
+ var st=window._apAlbumView||{app:null,bucket:null,bucketName:''};
+ var apps=new Map(),vids=0,favs=0,totalBytes=0;
+ L.forEach(function(it){
+  totalBytes+=it.size||0;if(it.kind==='video')vids++;if(FAV[it.id])favs++;
+  var a=it.app||it.bucket||'Other';
+  if(!apps.has(a))apps.set(a,{name:a,n:0,bytes:0,folders:new Set(),buckets:new Map()});
+  var g=apps.get(a);g.n++;g.bytes+=it.size||0;
+  var bk=String(it.bucket_id||it.bucket);g.folders.add(it.bucket||bk);
+  if(!g.buckets.has(bk))g.buckets.set(bk,{id:bk,name:it.bucket||'Photos',n:0,bytes:0,cover:it.thumb_url||''});
+  var b=g.buckets.get(bk);b.n++;b.bytes+=it.size||0;if(!b.cover&&it.thumb_url)b.cover=it.thumb_url;
+ });
+ var h='';
+ if(!st.app){
+  h+='<div class="h"><b>Library</b><span class="ln"></span><span class="ct">'+L.length+' items · '+kb(totalBytes)+'</span></div><div class="cards">'+
+   '<button class="card" data-lv="all"><div class="ico">'+svg('i-grid')+'</div><div class="m"><b>All photos and videos</b><small>Everything on this phone</small></div><span class="n">'+L.length+'</span></button>'+
+   '<button class="card" data-lv="videos"><div class="ico">'+svg('i-play')+'</div><div class="m"><b>Videos</b><small>Clips and recordings</small></div><span class="n">'+vids+'</span></button>'+
+   '<button class="card" data-lv="fav"><div class="ico">'+svg('i-star')+'</div><div class="m"><b>Favourites</b><small>Starred by you</small></div><span class="n">'+favs+'</span></button></div>';
+  var list=[...apps.values()].sort(function(x,y){return y.bytes-x.bytes});
+  h+='<div class="h"><b>By app</b><span class="ln"></span><span class="ct">'+list.length+'</span></div><div class="cards">';
+  list.forEach(function(g,i){
+   h+='<button class="card" data-app="'+i+'"><div class="ico">'+svg(_apIcon(g.name))+'</div><div class="m"><b>'+esc(g.name)+'</b><small>'+kb(g.bytes)+' · '+g.folders.size+' folder'+(g.folders.size===1?'':'s')+'</small></div><span class="n">'+g.n+'</span></button>';
+  });
+  h+='</div>';
+  if(!L.length)h='<div class="empty"><div class="big">'+svg('i-image')+'</div><b>No phone media yet</b>Photos and videos you add will appear here automatically.</div>';
+  $('head').innerHTML=h;$('body').innerHTML='';$('status').innerHTML='';
+  var la=[...apps.values()].sort(function(x,y){return y.bytes-x.bytes});
+  $$('#head [data-app]').forEach(function(c){c.onclick=function(){window._apAlbumView={app:la[+c.dataset.app].name,bucket:null,bucketName:''};localAlbumsTab()}});
+  $$('#head [data-lv]').forEach(function(c){c.onclick=function(){var v=c.dataset.lv;go('photos',{view:v,label:v==='all'?'All photos':v==='videos'?'Videos':'Favourites'});BACK=function(){window._apAlbumView={app:null,bucket:null};go('albums')}}});
+  return;
+ }
+ var g2=apps.get(st.app);
+ if(!g2){window._apAlbumView={app:null,bucket:null};return _ap13Albums()}
+ if(!st.bucket){
+  h+='<div class="apcrumb"><button class="chipbtn" id="apUp">'+svg('i-back')+'</button><b>'+esc(st.app)+'</b><button class="chipbtn" id="apRoot">Albums</button></div>';
+  var bs=[...g2.buckets.values()].sort(function(x,y){return y.n-x.n});
+  h+='<div class="h"><b>Folders</b><span class="ln"></span><span class="ct">'+bs.length+'</span></div><div class="cards">';
+  bs.forEach(function(b){
+   h+='<button class="card" data-bk="'+esc(b.id)+'" data-bn="'+esc(b.name)+'"><div class="ico"'+(b.cover?' style="background-image:url(\''+b.cover+'\');background-size:cover;background-position:center"':'')+'>'+(b.cover?'':svg('i-folder'))+'</div><div class="m"><b>'+esc(b.name)+'</b><small>'+b.n+' items · '+kb(b.bytes)+'</small></div><span class="n">'+b.n+'</span></button>';
+  });
+  h+='</div>';
+  $('head').innerHTML=h;$('body').innerHTML='';$('status').innerHTML='';
+  $('apUp').onclick=function(){window._apAlbumView={app:null,bucket:null};localAlbumsTab()};
+  $('apRoot').onclick=function(){window._apAlbumView={app:null,bucket:null};localAlbumsTab()};
+  $$('#head [data-bk]').forEach(function(c){c.onclick=function(){
+   go('photos',{view:'bucket',k:c.dataset.bk,label:c.dataset.bn});
+   BACK=function(){window._apAlbumView={app:st.app,bucket:null};go('albums')}}});
+  return;
+ }
+ go('photos',{view:'bucket',k:st.bucket,label:st.bucketName});
+ BACK=function(){window._apAlbumView={app:st.app,bucket:null};go('albums')};
+}
+window.localAlbumsTab=_ap13Albums;
+function _ap13Cloud(){
+ var body=$('body'),head=$('head');
+ if(!window.ApertureMedia){head.innerHTML='';body.innerHTML='<div class="empty"><div class="big">'+svg('i-cloud')+'</div><b>Direct Archive needs the Android app</b></div>';return}
+ head.innerHTML='<div style="display:flex;gap:8px;align-items:center;padding:2px 2px 8px;flex-wrap:wrap"><button class="chipbtn p" id="iaSync">'+svg('i-refresh')+'Refresh</button><span style="font-size:11.5px;color:var(--dim);flex:1">Direct to Internet Archive</span></div>';
+ $('iaSync').onclick=function(){window.ApertureMedia.iaRefresh();root()};
+ function iaItems(){var a=[];try{a=JSON.parse(window.ApertureMedia.iaList()||'[]')}catch(e){}return a}
+ function root(){
+  var ia=iaItems();window.cloudItems=ia;
+  var L=window._apLocalMedia||[];
+  body.innerHTML='<div style="padding:10px 2px;display:flex;flex-direction:column;gap:10px">'+
+   '<div class="cards">'+
+   '<button class="card" data-sec="ia"><div class="ico">'+svg('i-cloud')+'</div><div class="m"><b>Internet Archive</b><small>Stored online</small></div><span class="n">'+ia.length+'</span></button>'+
+   '<button class="card" data-sec="phone"><div class="ico">'+svg('i-phone')+'</div><div class="m"><b>On this phone</b><small>Everything local</small></div><span class="n">'+L.length+'</span></button>'+
+   '</div>'+
+   '<div style="font-size:12px;color:var(--dim);padding:2px">Open a location to browse its files.</div></div>';
+  body.querySelectorAll('[data-sec]').forEach(function(b){b.onclick=function(){
+   if(b.dataset.sec==='phone'){go('photos',{view:'all',label:'All photos'});return}
+   grid(ia);
+  }});
+ }
+ function grid(ia){
+  window.cloudItems=ia;S.items=ia;
+  if(!ia.length){body.innerHTML='<div class="empty"><div class="big">'+svg('i-cloud')+'</div><b>Nothing in your Archive yet</b>Select photos and tap Upload to send them straight to Internet Archive.</div>';return}
+  var h='<div class="apcrumb"><button class="chipbtn" id="cBack">'+svg('i-back')+'</button><b>Internet Archive</b></div><div class="grid" id="cloudGrid">';
+  ia.forEach(function(it,i){h+='<button class="t" data-id="'+it.id+'" data-n="'+i+'">'+(it.kind==='video'?'<span class="play"><i>'+svg('i-play')+'</i></span>':'')+'<img loading="lazy" src="'+it.thumb_url+'" alt="'+esc(it.name)+'"><span class="pick">'+svg('i-check')+'</span></button>'});
+  h+='</div>';
+  body.innerHTML=h;
+  $('cBack').onclick=root;
+ }
+ body.innerHTML=skels(8);
+ window.ApertureMedia.iaRefresh();
+ (function poll(){var st=window.ApertureMedia.iaListState();if(st==='running'){setTimeout(poll,800);return}root()})();
+}
+window.cloudTab=_ap13Cloud;
+document.addEventListener('click',function(e){
+ var b=e.target.closest&&e.target.closest('nav button[data-tab="albums"]');
+ if(b)window._apAlbumView={app:null,bucket:null,bucketName:''};
+},true);
 })();
 </script>
 
