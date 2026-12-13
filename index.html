@@ -4980,4 +4980,154 @@ dim();setInterval(dim,1500);
 })();
 </script>
 
+<style>
+#apDecorToggle{position:fixed;left:12px;bottom:calc(70px + env(safe-area-inset-bottom));width:38px;height:38px;border-radius:50%;border:1px solid var(--line);background:var(--s1);display:grid;place-items:center;font-size:18px;line-height:1;z-index:2147483000;opacity:.8;box-shadow:0 2px 10px rgba(0,0,0,.28);padding:0}
+#apDecorToggle.off{opacity:.45;filter:grayscale(1)}
+#lbFix{display:none}
+.apFixFaces{display:flex;gap:10px;flex-wrap:wrap;justify-content:center;margin:10px 0}
+</style>
+<script>
+(function(){
+if(window._apPhase34)return;window._apPhase34=true;
+function _esc(x){return String(x==null?'':x).replace(/[&<>"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];});}
+
+/* ---------- decorations toggle ---------- */
+try{
+ var dt=document.createElement('button');
+ dt.id='apDecorToggle';dt.type='button';
+ dt.setAttribute('aria-label','Toggle decorations');
+ document.body.appendChild(dt);
+ function decorOn(){try{return localStorage.getItem('aperture.decor')!=='off'}catch(e){return true}}
+ function paintToggle(){
+  var on=decorOn();
+  dt.textContent=on?'\u2728':'\uD83D\uDCA4';
+  dt.className=on?'':'off';
+  var root=document.getElementById('ap33Root');
+  if(root)root.style.display=on?'':'none';
+ }
+ dt.onclick=function(){
+  var on=decorOn();
+  try{localStorage.setItem('aperture.decor',on?'off':'on')}catch(e){}
+  if(on){paintToggle();}
+  else{var root=document.getElementById('ap33Root');if(root){paintToggle();}else{location.reload();}}
+ };
+ paintToggle();
+}catch(e){}
+
+/* ---------- fix who is in this photo ---------- */
+try{
+ if(window.ApertureMedia){
+  var fixBtn=document.createElement('button');
+  fixBtn.id='lbFix';fixBtn.className='ib';fixBtn.type='button';
+  fixBtn.setAttribute('aria-label','Fix who is in this photo');
+  fixBtn.innerHTML=(typeof svg==='function')?svg('i-people'):'\uD83D\uDC64';
+  var lbTop=document.querySelector('#lb .top');
+  var lbAct=document.getElementById('lbAct');
+  if(lbTop){ if(lbAct&&lbAct.parentNode===lbTop){lbTop.insertBefore(fixBtn,lbAct);}else{lbTop.appendChild(fixBtn);} }
+  fixBtn.onclick=function(){apFixPhoto();};
+  function curItem(){try{return S.items[LB.i]}catch(e){return null}}
+  function refreshFixBtn(){
+   var show=false;
+   try{
+    var lb=document.getElementById('lb');
+    if(lb&&lb.classList.contains('on')&&window.ApertureMedia){
+     var it=curItem();
+     if(it&&String(it.id||'').indexOf('phone_')===0)show=true;
+    }
+   }catch(e){}
+   fixBtn.style.display=show?'':'none';
+  }
+  var lbEl=document.getElementById('lb');
+  if(lbEl&&window.MutationObserver){new MutationObserver(refreshFixBtn).observe(lbEl,{attributes:true,attributeFilter:['class']});}
+  refreshFixBtn();
+
+  function personLabel(id){
+   var people=[];try{people=JSON.parse(window.ApertureMedia.getPeople()||'[]')}catch(e){}
+   for(var i=0;i<people.length;i++){if(people[i].id===id)return people[i].label||('Person '+id);}
+   return 'Person '+id;
+  }
+  function facesOf(pid){var f=[];try{f=JSON.parse(window.ApertureMedia.getPersonFaces(pid)||'[]')}catch(e){}return f;}
+  function findOwners(itemKey){
+   var owners=[];var people=[];
+   try{people=JSON.parse(window.ApertureMedia.getPeople()||'[]')}catch(e){}
+   for(var i=0;i<people.length;i++){
+    var p=people[i];var faces=facesOf(p.id);var m=[];
+    for(var j=0;j<faces.length;j++){if(String(faces[j].key)===itemKey)m.push(faces[j]);}
+    if(m.length)owners.push({id:p.id,label:p.label||('Person '+p.id),faces:m});
+   }
+   return owners;
+  }
+
+  function apFixPhoto(){
+   var it=curItem();if(!it)return;
+   var itemKey=String(it.id).replace(/^phone_/,'');
+   var pid=null;
+   try{if(S.tab==='photos'&&S.view&&S.view.view==='person'&&S.view.k)pid=+S.view.k;}catch(e){}
+   if(pid!=null){apFixForPerson(pid,itemKey,it);return;}
+   var owners=findOwners(itemKey);
+   if(!owners.length){if(typeof toast==='function')toast('No person is linked to this photo','warn');return;}
+   if(owners.length===1){apFixForPerson(owners[0].id,itemKey,it);return;}
+   apChooseOwner(owners,itemKey,it);
+  }
+
+  function apChooseOwner(owners,itemKey,it){
+   var h='<h3>Which person is wrong here?</h3><div class="sub">This photo is linked to more than one person.</div><div class="cards">';
+   owners.forEach(function(o){
+    h+='<button class="card" data-ow="'+o.id+'"><div class="ico">'+((typeof svg==='function')?svg('i-people'):'')+'</div><div class="m"><b>'+_esc(o.label)+'</b><small>'+o.faces.length+' face'+(o.faces.length===1?'':'s')+'</small></div></button>';
+   });
+   h+='</div><div class="sheetbtns"><button id="owX">Cancel</button></div>';
+   sheet(h);
+   $('owX').onclick=closeSheet;
+   $$('#sheet [data-ow]').forEach(function(b){b.onclick=function(){apFixForPerson(+b.getAttribute('data-ow'),itemKey,it);};});
+  }
+
+  function apFixForPerson(personId,itemKey,it){
+   var faces=facesOf(personId);var inPhoto=[];
+   for(var i=0;i<faces.length;i++){if(String(faces[i].key)===itemKey)inPhoto.push(faces[i]);}
+   if(!inPhoto.length){if(typeof toast==='function')toast('No face of this person found in the photo','warn');return;}
+   var pname=personLabel(personId);
+   var h='<h3>Fix this photo</h3><div class="sub">'+_esc(pname)+' is linked to '+(inPhoto.length===1?'this face':'these faces')+' here. Tap the one that is wrong.</div><div class="apFixFaces">';
+   inPhoto.forEach(function(f){
+    h+='<button data-ff="'+f.id+'" style="width:76px;height:76px;border-radius:12px;overflow:hidden;border:1px solid var(--line);padding:0;background:var(--s2)"><img src="https://aperture.local/face/'+f.id+'" style="width:100%;height:100%;object-fit:cover" loading="lazy"></button>';
+   });
+   h+='</div><div class="sheetbtns"><button id="ffX">Cancel</button></div>';
+   sheet(h);
+   $('ffX').onclick=closeSheet;
+   $$('#sheet [data-ff]').forEach(function(b){b.onclick=function(){apPickTarget(personId,+b.getAttribute('data-ff'),it);};});
+  }
+
+  function apPickTarget(fromPersonId,faceId,it){
+   var people=[];try{people=JSON.parse(window.ApertureMedia.getPeople()||'[]')}catch(e){}
+   var h='<h3>Who is this face really?</h3><div class="sub">Choose the correct person, or make a new one.</div><div class="cards">';
+   people.forEach(function(p){
+    if(p.id===fromPersonId)return;
+    var ico;
+    if(p.cover){ico='<div class="ico" style="padding:0;overflow:hidden"><img src="'+p.cover+'" style="width:100%;height:100%;object-fit:cover"></div>';}
+    else{ico='<div class="ico">'+((typeof svg==='function')?svg('i-people'):'')+'</div>';}
+    h+='<button class="card" data-pt="'+p.id+'">'+ico+'<div class="m"><b>'+_esc(p.label||('Person '+p.id))+'</b><small>'+(p.n||0)+' photos</small></div></button>';
+   });
+   h+='</div><div class="sheetbtns"><button class="p" id="ptNew">'+((typeof svg==='function')?svg('i-plus'):'')+' New person</button><button id="ptBack">Back</button></div>';
+   sheet(h);
+   $('ptBack').onclick=function(){apFixForPerson(fromPersonId,String(it.id).replace(/^phone_/,''),it);};
+   $('ptNew').onclick=function(){
+    if(!confirm('Create a NEW person from this face?'))return;
+    try{window.ApertureMedia.splitFace(faceId);}catch(e){}
+    closeSheet();apAfterFix(fromPersonId);
+   };
+   $$('#sheet [data-pt]').forEach(function(b){b.onclick=function(){
+    var target=+b.getAttribute('data-pt');
+    try{window.ApertureMedia.reassignFace(faceId,target);}catch(e){}
+    closeSheet();apAfterFix(fromPersonId);
+   };});
+  }
+
+  function apAfterFix(personId){
+   if(typeof toast==='function')toast('Face updated - Aperture will learn from this');
+   try{if(typeof closeLB==='function')closeLB();}catch(e){}
+   try{if(typeof afterFaceChange==='function')afterFaceChange(personId);}catch(e){}
+  }
+ }
+}catch(e){}
+})();
+</script>
 </body></html>
