@@ -997,7 +997,6 @@ public class MainActivity extends Activity {
                 HttpURLConnection conn = iaConn("PUT", "https://s3.us.archive.org/" + id + "/" + path, auth, mime);
                 conn.setRequestProperty("x-archive-auto-make-bucket", "1");
                 conn.setRequestProperty("x-archive-meta-mediatype", mime.startsWith("video") ? "movies" : "image");
-                conn.setRequestProperty("x-archive-meta-collection", "opensource");
                 conn.setDoOutput(true);
                 if (size > 0) conn.setFixedLengthStreamingMode(size);
                 else conn.setChunkedStreamingMode(1 << 16);
