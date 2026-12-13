@@ -4765,4 +4765,68 @@ if(_am&&!window._p31AM){
 })();
 </script>
 
+<script>
+(function(){
+if(window._apPhase32)return;window._apPhase32=true;
+function apFindItem(id){var L=window._apLocalMedia||[];for(var i=0;i<L.length;i++){if(String(L[i].id)===String(id))return L[i]}return null}
+function apResolveId(x){if(x&&typeof x==='object'){return x.id!==undefined?x.id:null}return x}
+window.apStrictUpload=function(ids){
+ if(window._apUpBusy)return;
+ ids=ids||[];
+ if(!ids.length&&window.S&&S.sel){try{ids=[].concat(Array.from(S.sel))}catch(e){ids=[]}}
+ var items=[];
+ for(var i=0;i<ids.length;i++){var rid=apResolveId(ids[i]);if(rid==null)continue;var it=apFindItem(rid);if(it)items.push(it)}
+ if(!items.length){try{toast('No local media to upload','warn')}catch(e){}return}
+ window._apUpBusy=true;
+ var haveProg=(typeof prog!=='undefined'&&prog&&prog.start);
+ if(haveProg){try{prog.start(items.length,'Uploading to Internet Archive')}catch(e){haveProg=false}}
+ if(!haveProg){try{showProgress('Uploading to Internet Archive',0,items.length+' files')}catch(e){}}
+ var VER={};try{VER=JSON.parse(localStorage.getItem('aperture.verified.v1')||'{}')}catch(e){VER={}}
+ var ok=0,fail=0,errors=[];
+ function finish(){
+  window._apUpBusy=false;
+  try{localStorage.setItem('aperture.verified.v1',JSON.stringify(VER))}catch(e){}
+  var label=fail?(ok+' uploaded, '+fail+' failed'+(errors.length?(' - '+errors[0]):'')):('Uploaded '+ok+' to Internet Archive');
+  if(haveProg){try{prog.done(label)}catch(e){}}
+  else{try{hideProgress()}catch(e){};try{toast(label,fail?'bad':'')}catch(e){}}
+  try{if(window.S&&S.tab==='cloud'){if(typeof window.cloudTab==='function')window.cloudTab();else if(typeof window.iaCloudTab==='function')window.iaCloudTab();}}catch(e){}
+  try{if(window.S){if(S.sel&&S.sel.clear)S.sel.clear();S.selMode=false}if(typeof paint==='function')paint();if(typeof selBar==='function')selBar()}catch(e){}
+ }
+ function step(i){
+  if(i>=items.length){finish();return}
+  var it=items[i];
+  if(haveProg&&prog.item){try{prog.item(it.name)}catch(e){}}
+  var key=String(it.id).replace(/^phone_/,'');
+  var name=it.name||key;
+  var mime=it.mime||'application/octet-stream';
+  var size=+it.size||0;
+  setTimeout(function(){
+   var raw=null;
+   try{
+    if(window.ApertureMedia&&window.ApertureMedia.apUploadNow){raw=window.ApertureMedia.apUploadNow(key,name,mime,size)}
+    else if(window.ApertureMedia&&window.ApertureMedia.iaUploadLocal){raw=window.ApertureMedia.iaUploadLocal(key,name,mime,size)}
+    else{raw='{"ok":false,"error":"no upload bridge"}'}
+   }catch(e){raw='{"ok":false,"error":"'+String(e).replace(/"/g,"'")+'"}'}
+   var r;try{r=JSON.parse(raw||'{}')}catch(e){r={ok:false,error:'bad response'}}
+   if(r&&r.ok){ok++;VER[String(name).toLowerCase()]={ts:Date.now(),size:size};if(haveProg&&prog.ok){try{prog.ok()}catch(e){}}}
+   else{fail++;var msg=(r&&(r.error||('HTTP '+(r.status||0))))||'failed';errors.push(msg);if(haveProg&&prog.fail){try{prog.fail(name,msg)}catch(e){}}}
+   step(i+1);
+  },20);
+ }
+ step(0);
+};
+document.addEventListener('click',function(e){
+ var t=e.target;var b=(t&&t.closest)?t.closest('[data-act="upload"]'):null;
+ if(b){e.preventDefault();e.stopPropagation();try{window.apStrictUpload()}catch(err){}}
+},true);
+try{
+ window.uploadSelectedCloud=window.apStrictUpload;
+ window.uploadOne=window.apStrictUpload;
+ window.uploadLocalKeys=window.apStrictUpload;
+ if(typeof window.pump==='function')window.pump=function(){};
+ if(typeof window.poll==='function')window.poll=function(){};
+}catch(e){}
+})();
+</script>
+
 </body></html>

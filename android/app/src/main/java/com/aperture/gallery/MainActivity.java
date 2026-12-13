@@ -1552,6 +1552,11 @@ public class MainActivity extends Activity {
         public String mediaBase() { return MainActivity.this.mediaBase(); }
 
         @JavascriptInterface
+        public String apUploadNow(String key, String name, String mime, long size) {
+            return iaUploadLocal(key, name, mime, size);
+        }
+
+        @JavascriptInterface
         public String iaUploadLocal(String key, String name, String mime, long size) {
             int status = 0; String err = "";
             for (int attempt = 0; attempt < 3; attempt++) {
