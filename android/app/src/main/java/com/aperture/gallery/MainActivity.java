@@ -1128,6 +1128,14 @@ public class MainActivity extends Activity {
         final boolean video = mime != null && mime.startsWith("video");
         new Thread(() -> {
             try {
+                Uri coll = video ? MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+                        : MediaStore.Images.Media.EXTERNAL_CONTENT_URI;
+                Cursor ex = getContentResolver().query(coll,
+                        new String[]{MediaStore.MediaColumns._ID},
+                        MediaStore.MediaColumns.DISPLAY_NAME + "=?", new String[]{name}, null);
+                boolean exists = ex != null && ex.moveToFirst();
+                if (ex != null) ex.close();
+                if (exists) { iaDlJson = "{\"status\":\"Completed\"}"; return; }
                 HttpURLConnection c = iaConn("GET", url, null, null);
                 InputStream in = c.getInputStream();
                 ContentValues values = new ContentValues();
