@@ -859,6 +859,10 @@ public class MainActivity extends Activity {
         }
     }
 
+
+
+
+
     private void ensureGeo() {
         if (geoCities != null) return;
         synchronized (this) {
@@ -891,28 +895,24 @@ public class MainActivity extends Activity {
                 }
                 rd.close();
             } catch (Exception ignored) {}
-            geoCountries = cm;
-            geoNames = names;
-            geoCities = cities;
+            geoCountries = cm; geoNames = names; geoCities = cities;
         }
     }
 
     private String nearestPlaceName(double lat, double lon) {
         ensureGeo();
         if (geoCities == null || geoCities.isEmpty()) return "";
-        int best = -1; double bestD = Double.MAX_VALUE;
-        for (int i = 0; i < geoCities.size(); i++) {
-            double[] p = geoCities.get(i);
-            double dx = p[0] - lat, dy = p[1] - lon;
-            double d = dx * dx + dy * dy;
-            if (d < bestD) { bestD = d; best = i; }
+        int best=-1; double bestD=Double.MAX_VALUE;
+        for (int i=0;i<geoCities.size();i++){
+            double[] p=geoCities.get(i);
+            double dx=p[0]-lat, dy=p[1]-lon, d=dx*dx+dy*dy;
+            if(d<bestD){bestD=d;best=i;}
         }
-        if (best < 0) return "";
-        String[] parts = geoNames.get(best).split("\t");
-        String country = geoCountries != null && geoCountries.containsKey(parts[1])
-                ? geoCountries.get(parts[1]) : parts[1];
-        String label = parts[0] + ", " + country;
-        return bestD > 0.09 ? "Near " + label : label;
+        if(best<0) return "";
+        String[] parts=geoNames.get(best).split("\t");
+        String country=geoCountries!=null&&geoCountries.containsKey(parts[1])?geoCountries.get(parts[1]):parts[1];
+        String label=parts[0]+", "+country;
+        return bestD>0.09?"Near "+label:label;
     }
 
     private void startPlacesScan() {
@@ -1318,12 +1318,13 @@ public class MainActivity extends Activity {
     private String mediaBase() { return mediaPort > 0 ? "http://127.0.0.1:" + mediaPort : "https://aperture.local"; }
     private void startMediaServer() {
         try {
-            java.net.ServerSocket ss = null;
+            java.net.ServerSocket tmp = null;
             for (int p = 8765; p < 8785; p++) {
-                try { ss = new java.net.ServerSocket(p, 8, java.net.InetAddress.getByName("127.0.0.1")); break; }
+                try { tmp = new java.net.ServerSocket(p, 8, java.net.InetAddress.getByName("127.0.0.1")); break; }
                 catch (Exception ignored) {}
             }
-            if (ss == null) return;
+            if (tmp == null) return;
+            final java.net.ServerSocket ss = tmp;
             mediaSocket = ss; mediaPort = ss.getLocalPort();
             Thread t = new Thread(() -> {
                 while (!ss.isClosed()) {
@@ -1548,7 +1549,7 @@ public class MainActivity extends Activity {
 
 
         @JavascriptInterface
-        public String mediaBase() { return mediaBase(); }
+        public String mediaBase() { return MainActivity.this.mediaBase(); }
 
         @JavascriptInterface
         public String iaUploadLocal(String key, String name, String mime, long size) {
