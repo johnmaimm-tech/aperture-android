@@ -989,17 +989,69 @@ def cloud_resync():
     return {"ok": True, "found": found, "added": added}
 
 
+def ia_list_server():
+    out = []
+    if not IA_OK:
+        return out
+    hdr = {"Authorization": f"LOW {IA_KEY}:{IA_SECRET}"}
+    try:
+        r = requests.get("https://s3.us.archive.org/", headers=hdr, timeout=60)
+        for bn in re.findall(r"<Name>(.*?)</Name>", r.text):
+            try:
+                rb = requests.get(f"https://s3.us.archive.org/{bn}", headers=hdr, timeout=60)
+                for ch in rb.text.split("<Contents>")[1:]:
+                    mk = re.search(r"<Key>(.*?)</Key>", ch)
+                    ms = re.search(r"<Size>(\d+)</Size>", ch)
+                    if not mk:
+                        continue
+                    k = mk.group(1)
+                    low = k.lower()
+                    if (low.endswith("_meta.xml") or low.endswith("_files.xml") or low.endswith(".torrent")
+                            or low.endswith(".sqlite") or "__ia_thumb" in low or low.endswith("_thumb.jpg")):
+                        continue
+                    out.append({
+                        "ia_id": bn, "ia_path": k,
+                        "name": k.rsplit("/", 1)[-1],
+                        "size": int(ms.group(1)) if ms else 0,
+                    })
+            except Exception:
+                continue
+    except Exception:
+        pass
+    return out
+
+
 @app.get("/api/cloud/album")
 def cloud_album():
+    arch = ia_list_server()
     with db() as c:
-        rows = c.execute(
-            "SELECT * FROM items "
-            "WHERE state IN ('cloud','both') "
-            "AND deleted_at IS NULL "
-            "ORDER BY taken_at DESC"
-        ).fetchall()
-
-    return {"items": [ser(r) for r in rows]}
+        rows = c.execute("SELECT * FROM items WHERE deleted_at IS NULL").fetchall()
+    bypath = {}
+    for r in rows:
+        if r["ia_id"] and r["ia_path"]:
+            bypath[(r["ia_id"], r["ia_path"])] = r
+    seen = set()
+    items = []
+    for a in arch:
+        key = (a["ia_id"], a["ia_path"])
+        seen.add(key)
+        r = bypath.get(key)
+        has_local = r is not None and next(iter(MEDIA.glob(f"{r['id']}.*")), None) is not None
+        st = "both" if has_local else "cloud"
+        items.append({
+            "id": len(items), "name": a["name"], "kind": kind_of(a["name"], None),
+            "size": a["size"], "taken_at": 0, "app": "Cloud", "favorite": 0,
+            "deleted_at": None, "storage_state": st, "cloud_state": st,
+            "n_faces": 0, "cloud_folder": "", "duration": 0,
+            "ia_id": a["ia_id"], "ia_path": a["ia_path"],
+        })
+    for r in rows:
+        if (r["ia_id"], r["ia_path"]) in seen:
+            continue
+        if r["state"] == "local":
+            continue
+        items.append(ser(r))
+    return {"items": items}
 
 
 @app.get("/api/cloud/folders/tree")
