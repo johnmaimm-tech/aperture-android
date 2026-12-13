@@ -933,7 +933,9 @@ public class MainActivity extends Activity {
         if ("running".equals(iaListStateStr)) return;
         iaListStateStr = "running";
         new Thread(() -> {
-            JSONArray items = new JSONArray();
+            final java.util.concurrent.ConcurrentLinkedQueue<JSONObject> out =
+                    new java.util.concurrent.ConcurrentLinkedQueue<>();
+            java.util.List<String> ids = new java.util.ArrayList<>();
             try {
                 HttpURLConnection s = iaConn("GET",
                         "https://archive.org/advancedsearch.php?q=identifier%3Aaperture-*&fl%5B%5D=identifier&rows=500&output=json",
@@ -941,37 +943,55 @@ public class MainActivity extends Activity {
                 JSONObject resp = new JSONObject(iaRead(s.getInputStream())).optJSONObject("response");
                 JSONArray docs = resp == null ? new JSONArray() : resp.optJSONArray("docs");
                 if (docs == null) docs = new JSONArray();
-                int idx = 0;
                 for (int i = 0; i < docs.length(); i++) {
                     String id = docs.optJSONObject(i).optString("identifier", "");
-                    if (id.isEmpty()) continue;
-                    try {
-                        HttpURLConnection m = iaConn("GET", "https://archive.org/metadata/" + id, null, null);
-                        JSONObject meta = new JSONObject(iaRead(m.getInputStream()));
-                        JSONArray files = meta.optJSONArray("files");
-                        if (files == null) continue;
-                        for (int f = 0; f < files.length(); f++) {
-                            JSONObject fo = files.optJSONObject(f);
-                            String name = fo.optString("name", "");
-                            String fmt = fo.optString("format", "");
-                            if (name.isEmpty() || fmt.contains("Metadata") || fmt.contains("BitTorrent")
-                                    || fmt.contains("Thumb") || name.endsWith("_meta.xml") || name.endsWith("_files.xml")) continue;
-                            JSONObject it = new JSONObject();
-                            it.put("id", idx++);
-                            it.put("ia_id", id);
-                            it.put("ia_path", name);
-                            it.put("name", name.substring(name.lastIndexOf('/') + 1));
-                            it.put("size", fo.optLong("size", 0));
-                            it.put("kind", name.matches(".*\\.(mp4|mov|mkv|webm|3gp)$") ? "video" : "image");
-                            it.put("taken_at", fo.optLong("mtime", System.currentTimeMillis() / 1000));
-                            it.put("storage_state", "cloud");
-                            it.put("cloud_folder", name.contains("/") ? name.substring(0, name.lastIndexOf('/')) : "");
-                            it.put("full_url", "https://archive.org/download/" + id + "/" + name);
-                            it.put("thumb_url", "https://archive.org/download/" + id + "/" + name);
-                            items.put(it);
-                        }
-                    } catch (Exception ignored) {}
+                    if (!id.isEmpty()) ids.add(id);
                 }
+                final java.util.List<String> idList = ids;
+                final java.util.concurrent.atomic.AtomicInteger cursor =
+                        new java.util.concurrent.atomic.AtomicInteger(0);
+                final int WORKERS = Math.min(4, Math.max(1, idList.size()));
+                final java.util.concurrent.CountDownLatch latch =
+                        new java.util.concurrent.CountDownLatch(WORKERS);
+                for (int w = 0; w < WORKERS; w++) {
+                    new Thread(() -> {
+                        int idx;
+                        while ((idx = cursor.getAndIncrement()) < idList.size()) {
+                            String id = idList.get(idx);
+                            try {
+                                HttpURLConnection m = iaConn("GET",
+                                        "https://archive.org/metadata/" + id, null, null);
+                                JSONObject meta = new JSONObject(iaRead(m.getInputStream()));
+                                JSONArray files = meta.optJSONArray("files");
+                                if (files == null) continue;
+                                for (int f = 0; f < files.length(); f++) {
+                                    JSONObject fo = files.optJSONObject(f);
+                                    String name = fo.optString("name", "");
+                                    String fmt = fo.optString("format", "");
+                                    if (name.isEmpty() || fmt.contains("Metadata") || fmt.contains("BitTorrent")
+                                            || fmt.contains("Thumb") || name.endsWith("_meta.xml") || name.endsWith("_files.xml")) continue;
+                                    JSONObject it = new JSONObject();
+                                    it.put("ia_id", id);
+                                    it.put("ia_path", name);
+                                    it.put("name", name.substring(name.lastIndexOf('/') + 1));
+                                    it.put("size", fo.optLong("size", 0));
+                                    it.put("kind", name.matches(".*\.(mp4|mov|mkv|webm|3gp)$") ? "video" : "image");
+                                    it.put("taken_at", fo.optLong("mtime", System.currentTimeMillis() / 1000));
+                                    it.put("storage_state", "cloud");
+                                    it.put("cloud_folder", name.contains("/") ? name.substring(0, name.lastIndexOf('/')) : "");
+                                    it.put("full_url", "https://archive.org/download/" + id + "/" + name);
+                                    it.put("thumb_url", "https://archive.org/download/" + id + "/" + name);
+                                    out.add(it);
+                                }
+                            } catch (Exception ignored) {}
+                        }
+                        latch.countDown();
+                    }).start();
+                }
+                latch.await();
+                JSONArray items = new JSONArray();
+                int k = 0;
+                for (JSONObject it : out) { it.put("id", k++); items.put(it); }
                 iaListJson = items.toString();
                 iaListStateStr = "done";
             } catch (Exception e) {
