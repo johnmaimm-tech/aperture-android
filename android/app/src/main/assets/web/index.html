@@ -5320,9 +5320,7 @@ try{
 })();
 </script>
 <style>
-html,body{overflow-x:hidden!important;max-width:100%!important}
-body{touch-action:manipulation}
-#head,#body{overflow-x:hidden}
+html,body{max-width:100%}
 #head .banner{flex-wrap:wrap;gap:8px}
 #head .banner .chipbtn{flex:0 0 auto}
 #ap35sort{max-width:100%}
@@ -5342,6 +5340,25 @@ try{
  document.addEventListener('gesturestart',function(e){e.preventDefault();});
  document.addEventListener('dblclick',function(e){e.preventDefault();},true);
 }catch(e){}
+})();
+</script>
+<style>
+.ap37scrolling #ap33Root{opacity:.30}
+.ap37scrolling #ap33Root *{animation-play-state:paused}
+html,body,#body,#main,main{-webkit-overflow-scrolling:touch}
+</style>
+<script>
+(function(){
+if(window._apPhase37)return;window._apPhase37=true;
+var on=false,t=null;
+function setOn(v){
+ if(on===v)return;on=v;
+ try{document.body.classList.toggle('ap37scrolling',v);}catch(e){}
+ try{var cv=document.getElementById('ap33Cv');if(cv)cv.style.visibility=v?'hidden':'';}catch(e){}
+}
+function hit(){setOn(true);clearTimeout(t);t=setTimeout(function(){setOn(false);},200);}
+window.addEventListener('scroll',hit,{passive:true});
+document.addEventListener('touchmove',hit,{passive:true});
 })();
 </script>
 </body></html>

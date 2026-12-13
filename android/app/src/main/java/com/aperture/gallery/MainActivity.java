@@ -1825,6 +1825,7 @@ public class MainActivity extends Activity {
         settings.setDisplayZoomControls(false);
         settings.setUseWideViewPort(false);
         settings.setLoadWithOverviewMode(true);
+        settings.setRenderPriority(WebSettings.RenderPriority.HIGH);
 
         startMediaServer();
         webView.addJavascriptInterface(new MediaBridge(), "ApertureMedia");
