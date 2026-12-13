@@ -989,6 +989,13 @@ nav button[data-tab="trash"].on{background:linear-gradient(140deg,#fb7185,#e11d4
 @media (prefers-reduced-motion:reduce){#apxSnow{display:none}}
 </style>
 
+<style>
+.apx-bulb{position:absolute;width:7px;height:7px;margin:-3.5px 0 0 -3.5px;border-radius:50%;background:#ff4d5e;color:#ff4d5e;box-shadow:0 0 7px 1px currentColor;animation:apxBulb 4.2s linear infinite;opacity:.85}
+@keyframes apxBulb{0%{background:#ff4d5e;color:#ff4d5e}25%{background:#3ddc97;color:#3ddc97}50%{background:#ffd166;color:#ffd166}75%{background:#4fd4e8;color:#4fd4e8}100%{background:#ff4d5e;color:#ff4d5e}}
+.apx-strand svg{position:absolute;inset:0;width:100%;height:100%}
+@media (prefers-reduced-motion:reduce){.apx-bulb{animation:none}}
+</style>
+
 </head><body>
 <svg class="sprite" aria-hidden="true"><defs>
 <symbol id="i-back" viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></symbol>
@@ -4123,6 +4130,29 @@ function jingle(){
 bell.onclick=function(e){e.stopPropagation();localStorage.setItem('ap.xmas.bell',bellOn()?'0':'1');paintBell();if(bellOn())jingle()};
 var played=false;
 document.addEventListener('pointerdown',function(){if(played)return;played=true;if(bellOn())jingle()},{once:true});
+})();
+</script>
+
+<script>
+(function(){
+if(window._apXmas2)return;window._apXmas2=true;
+function inSeason(){var d=new Date();var m=d.getMonth()+1,day=d.getDate();return (m===12)||(m===1&&day<=7)}
+if(!inSeason())return;
+function strand(id,posCss,n,amp){
+ var pts=[];var bulbs='';
+ for(var i=0;i<n;i++){
+  var x=(i+0.5)*(100/n);
+  var y=12+amp*Math.sin(i*0.9)+(i%2?3:0);
+  pts.push(x.toFixed(2)+','+y.toFixed(2));
+  bulbs+='<span class="apx-bulb" style="left:'+x.toFixed(2)+'%;top:'+y.toFixed(1)+'px;animation-delay:'+(-(i*0.37)).toFixed(2)+'s"></span>';
+ }
+ var d=document.createElement('div');d.id=id;d.className='apx-strand';d.setAttribute('aria-hidden','true');
+ d.style.cssText='position:fixed;left:0;right:0;height:34px;pointer-events:none;z-index:26;opacity:.5;'+posCss;
+ d.innerHTML='<svg viewBox="0 0 100 34" preserveAspectRatio="none"><polyline points="'+pts.join(' ')+'" fill="none" stroke="rgba(255,255,255,.14)" stroke-width="0.5" vector-effect="non-scaling-stroke"/></svg>'+bulbs;
+ document.body.appendChild(d);
+}
+strand('apxStrandTop','top:calc(env(safe-area-inset-top,0px) + 58px)',16,7);
+strand('apxStrandBot','bottom:calc(env(safe-area-inset-bottom,0px) + 76px)',12,5);
 })();
 </script>
 
