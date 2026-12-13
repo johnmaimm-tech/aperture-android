@@ -2852,7 +2852,8 @@ function localAlbumsTab(){
   n=n.children.get(s)});return n}
  buckets.forEach(function(b){
   const segs=b.path?b.path.split('/').filter(Boolean):[];
-  nodeAt(segs.slice(0,-1)).buckets.push(b);
+  var ps=segs.length>=2?segs.slice(0,-1):(segs.length===1?segs:[b.name]);
+  nodeAt(ps).buckets.push(b);
  });
  function agg(n){let c=0,by=0,cv='';
   n.buckets.forEach(function(b){c+=b.n;by+=b.bytes;if(!cv)cv=b.cover});
@@ -2868,7 +2869,7 @@ function localAlbumsTab(){
   let label=cur.name;
   for(let i=0;i<skipped.length;i++){const low=String(skipped[i]).toLowerCase();
    for(let j=0;j<APPWORDS.length;j++){const w=APPWORDS[j];if(low.indexOf(w)>=0){label=w.charAt(0).toUpperCase()+w.slice(1);i=skipped.length;break}}}
-  return{node:cur,label:pretty(label)}}
+  return{node:cur,label:(cur.children.size===0&&cur.buckets.length===1)?cur.buckets[0].name:pretty(label)}}
  window._apAlbumPath=window._apAlbumPath||[];
  let cur=root;const trail=[];
  for(let i=0;i<window._apAlbumPath.length;i++){const seg=window._apAlbumPath[i];
@@ -2880,7 +2881,7 @@ function localAlbumsTab(){
   h+='<div class="apcrumb"><button class="chipbtn" id="apUp">'+svg('i-back')+'</button><b>'+esc(trail.join(' / '))+
    '</b><button class="chipbtn" id="apRoot">Albums</button></div>';
  }
- if(atRoot){
+ if(false&&atRoot){
   const views=JSON.parse(localStorage.getItem('aperture.views')||'[]');
   if(views.length){h+='<div class="h"><b>Saved views</b><span class="ln"></span><span class="ct">hold to delete</span></div><div class="cards">';
    views.forEach(function(v,i){h+='<button class="card" data-vw="'+i+'"><div class="ico">'+svg('i-star')+
@@ -2896,7 +2897,7 @@ function localAlbumsTab(){
   h+='<div class="h"><b>Folders</b><span class="ln"></span><span class="ct">'+kids.length+'</span></div><div class="cards">';
   kids.forEach(function(k,idx){
    const n=k.col.node;
-   const single=(n.children.size===0&&n.buckets.length===1)?n.buckets[0]:null;
+   const single=(!atRoot&&n.children.size===0&&n.buckets.length===1)?n.buckets[0]:null;
    if(single){h+=_apLeafCard(single)}
    else{
     h+='<button class="card" data-apg="'+idx+'"><div class="ico"'+(n._cover?' style="background-image:url(\''+n._cover+'\');background-size:cover;background-position:center"':'')+'>'+
@@ -2907,7 +2908,7 @@ function localAlbumsTab(){
   h+='</div>';
  }
  const direct=cur.buckets.slice().sort(function(a,b){return b.n-a.n});
- if(direct.length){
+ if(!atRoot&&direct.length){
   h+='<div class="h"><b>Albums</b><span class="ln"></span><span class="ct">'+direct.length+'</span></div><div class="cards">';
   direct.forEach(function(b){h+=_apLeafCard(b)});
   h+='</div>';
