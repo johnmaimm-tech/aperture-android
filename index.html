@@ -3189,4 +3189,82 @@ window.cloudMoveSelected=function(){toast('Folder move is not available in direc
 })();
 </script>
 
+<script>
+(function(){
+if(window._apPhase9)return;window._apPhase9=true;
+function iaKeys(){try{return JSON.parse(localStorage.getItem('aperture.ia.keys')||'null')}catch(e){return null}}
+window.cloudItems=[];
+function iaCloudTab(){
+ const body=$('body'),head=$('head');
+ if(!window.ApertureMedia){head.innerHTML='';body.innerHTML='<div class="empty"><div class="big">'+svg('i-cloud')+'</div><b>Direct Archive needs the Android app</b></div>';return}
+ const built=!!(window.ApertureMedia.iaHasKeys&&window.ApertureMedia.iaHasKeys());
+ const k=iaKeys()||{a:'',s:''};
+ if(!built&&(!k.a||!k.s)){
+  head.innerHTML='';
+  body.innerHTML='<div class="panel"><h3>Connect Internet Archive</h3><p>This build has no built-in keys. Add your own to upload.</p>'+
+   '<input id="iaA" placeholder="Access key" style="width:100%;min-height:44px;margin:6px 0;border-radius:11px;border:1px solid var(--line);background:var(--s2);padding:0 12px">'+
+   '<input id="iaS" type="password" placeholder="Secret key" style="width:100%;min-height:44px;margin:6px 0;border-radius:11px;border:1px solid var(--line);background:var(--s2);padding:0 12px">'+
+   '<div class="sheetbtns"><button class="p" id="iaSave">Connect</button></div></div>';
+  $('iaSave').onclick=function(){var a=$('iaA').value.trim(),s=$('iaS').value.trim();if(!a||!s)return toast('Enter both keys','bad');localStorage.setItem('aperture.ia.keys',JSON.stringify({a:a,s:s}));iaCloudTab()};
+  return;
+ }
+ head.innerHTML='<div style="display:flex;gap:8px;align-items:center;padding:2px 2px 8px;flex-wrap:wrap"><button class="chipbtn p" id="iaSync">'+svg('i-refresh')+'Refresh</button><span style="font-size:11.5px;color:var(--dim);flex:1">Direct to Internet Archive</span></div>';
+ $('iaSync').onclick=function(){window.ApertureMedia.iaRefresh();pollList()};
+ body.innerHTML=skels(8);
+ window.ApertureMedia.iaRefresh();
+ pollList();
+ function pollList(){
+  var st=window.ApertureMedia.iaListState();
+  if(st==='running'){setTimeout(pollList,800);return}
+  var items=[];try{items=JSON.parse(window.ApertureMedia.iaList()||'[]')}catch(e){}
+  window.cloudItems=items;S.items=items;
+  if(!items.length){body.innerHTML='<div class="empty"><div class="big">'+svg('i-cloud')+'</div><b>Nothing in your Archive yet</b>Select photos and tap Upload to send them straight to Internet Archive.</div>';return}
+  var h='<div class="grid" id="cloudGrid">';
+  items.forEach(function(it,i){h+='<button class="t" data-id="'+it.id+'" data-n="'+i+'">'+(it.kind==='video'?'<span class="play"><i>'+svg('i-play')+'</i></span>':'')+'<img loading="lazy" src="'+it.thumb_url+'" alt="'+esc(it.name)+'"><span class="pick">'+svg('i-check')+'</span></button>'});
+  h+='</div>';
+  body.innerHTML=h;
+ }
+}
+window.cloudTab=iaCloudTab;
+window.cloudResync=function(){if(window.ApertureMedia)window.ApertureMedia.iaRefresh()};
+window.uploadSelectedCloud=async function(ids){
+ var k=iaKeys()||{a:'',s:''};
+ var local=(ids||[]).filter(function(x){return String(x).indexOf('phone_')===0});
+ if(!local.length){toast('Select phone photos to upload','warn');return}
+ var L=window._apLocalMedia||[];
+ for(var i=0;i<local.length;i++){
+  var key=String(local[i]).replace(/^phone_/,'');
+  var it=L.find(function(x){return String(x.id)==='phone_'+key});
+  var name=(it&&it.name)||('Aperture-'+key);
+  prog.start(1,'Uploading to Internet Archive');prog.item(name);
+  window.ApertureMedia.iaUpload(key,name,k.a,k.s);
+  var done=false;
+  for(var t=0;t<600;t++){await new Promise(function(r){setTimeout(r,700)});
+   var p={};try{p=JSON.parse(window.ApertureMedia.iaUploadStatus()||'{}')}catch(e){}
+   showProgress('Uploading to Internet Archive',p.percent||0,p.status||'');
+   if(p.status==='Completed'){prog.ok();done=true;break}
+   if(p.status==='Failed'){prog.fail(name,p.msg||'upload failed');break}
+  }
+  prog.done(done?'Uploaded':'Upload failed');
+ }
+ window.ApertureMedia.iaRefresh();
+ S.sel.clear();S.selMode=false;paint();selBar();
+};
+window.cloudDownload=function(ids){
+ (ids||[]).forEach(function(id){var it=(window.cloudItems||[]).find(function(x){return x.id===id});if(it)window.ApertureMedia.iaDownload(it.ia_id,it.ia_path,it.name)});
+ S.sel.clear();S.selMode=false;selBar();
+};
+window.cloudDeleteCloud=function(ids){
+ var k=iaKeys()||{a:'',s:''};
+ if(!confirm('Delete '+ids.length+' file(s) from Internet Archive?'))return;
+ (ids||[]).forEach(function(id){var it=(window.cloudItems||[]).find(function(x){return x.id===id});if(it)window.ApertureMedia.iaDelete(it.ia_id,it.ia_path,k.a,k.s)});
+ toast('Deleting from Archive…');
+ setTimeout(function(){window.ApertureMedia.iaRefresh();cloudTab()},1500);
+ S.sel.clear();S.selMode=false;selBar();
+};
+window.cloudDeletePhone=function(){toast('Use Trash for phone copies; Archive keeps the cloud copy','warn')};
+window.cloudMoveSelected=function(){toast('Folder move is not available in direct mode','warn')};
+})();
+</script>
+
 </body></html>
