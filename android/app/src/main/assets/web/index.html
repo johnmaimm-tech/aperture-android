@@ -5130,4 +5130,193 @@ try{
 }catch(e){}
 })();
 </script>
+<style>
+.ap35sort{display:flex;gap:6px;margin-top:8px;overflow-x:auto;padding-bottom:2px}
+.ap35sort button{flex:0 0 auto;min-height:32px;padding:5px 12px;border-radius:999px;border:1px solid var(--line);background:var(--s1);color:inherit;font-size:12px}
+.ap35sort button.on{background:linear-gradient(140deg,#6f8bff,#a07cff);color:#fff;border-color:transparent}
+.ap35fixbar{position:fixed;left:10px;right:10px;bottom:calc(58px + env(safe-area-inset-bottom));display:flex;gap:8px;align-items:center;background:var(--s1);border:1px solid var(--line);border-radius:14px;padding:8px;z-index:1300;box-shadow:0 8px 24px rgba(0,0,0,.30)}
+.ap35fixbar span{flex:1;font-size:12.5px}
+#body .t.ap35on::after{content:'';position:absolute;inset:0;border:3px solid #7c8cff;border-radius:12px;box-shadow:inset 0 0 0 2px rgba(0,0,0,.35);pointer-events:none}
+.ap35check{position:absolute;top:6px;left:6px;width:22px;height:22px;border-radius:50%;background:linear-gradient(140deg,#6f8bff,#a07cff);color:#fff;display:grid;place-items:center;z-index:3;box-shadow:0 2px 8px rgba(0,0,0,.45)}
+.ap35check svg{width:13px;height:13px}
+</style>
+<script>
+(function(){
+if(window._apPhase35)return;window._apPhase35=true;
+try{
+ if(!window.ApertureMedia)return;
+ var curPerson=null,fixMode=false,sortKey='new';
+ var sel={};
+ function items(){return (window._apLocalMedia||[]);}
+ function facesOf(pid){try{return JSON.parse(window.ApertureMedia.getPersonFaces(pid)||'[]');}catch(e){return [];}}
+ function peopleList(){try{return JSON.parse(window.ApertureMedia.getPeople()||'[]');}catch(e){return [];}}
+ function has(k){return Object.prototype.hasOwnProperty.call(sel,k);}
+ function selCount(){var n=0;for(var k in sel){if(has(k))n++;}return n;}
+ function personName(id){var ps=peopleList();for(var i=0;i<ps.length;i++){if(ps[i].id===id)return ps[i].label||('Person '+id);}return 'Person '+id;}
+ function personItems(){
+  var pid=curPerson;if(pid==null)return [];
+  var keys=null;try{keys=new Set(JSON.parse(window.ApertureMedia.getPersonMedia(pid)||'[]'));}catch(e){keys=null;}
+  var out=[];var L=items();
+  for(var i=0;i<L.length;i++){var it=L[i];if(keys?keys.has(String(it.id)):false)out.push(it);}
+  out.sort(ap35cmp);return out;
+ }
+ function ap35cmp(a,b){
+  if(sortKey==='old')return (a.taken_at||0)-(b.taken_at||0);
+  if(sortKey==='name')return String(a.name||'').localeCompare(String(b.name||''));
+  if(sortKey==='size')return (b.size||0)-(a.size||0);
+  return (b.taken_at||0)-(a.taken_at||0);
+ }
+ function ap35Render(){
+  var list=personItems();
+  var body=$('body');if(!body)return;
+  body.innerHTML='';
+  if(!list.length){body.innerHTML='<div class="empty">No photos for this person yet.</div>';return;}
+  if(typeof renderGrid==='function'){renderGrid(list,0,body);}
+  else{var h='';for(var i=0;i<list.length;i++){if(typeof tile==='function')h+=tile(list[i],i);}body.innerHTML='<div class="grid">'+h+'</div>';}
+  ap35Mark();
+ }
+ function ap35Mark(){
+  var tiles=$$('#body .t[data-n]');
+  var list=personItems();
+  for(var i=0;i<tiles.length;i++){
+   var t=tiles[i];var n=+t.dataset.n;var it=list[n];
+   if(!it){continue;}
+   var k=String(it.id).replace(/^phone_/,'');
+   t.classList.toggle('ap35on',fixMode&&has(k));
+   var c=t.querySelector('.ap35check');
+   if(fixMode&&has(k)){if(!c){c=document.createElement('span');c.className='ap35check';c.innerHTML=(typeof svg==='function')?svg('i-check'):'\u2713';t.appendChild(c);}}
+   else if(c){c.remove();}
+  }
+ }
+ function ap35Bar(){
+  var old=document.getElementById('ap35bar');if(old)old.remove();
+  if(!fixMode)return;
+  var bar=document.createElement('div');bar.id='ap35bar';bar.className='ap35fixbar';
+  bar.innerHTML='<span id="ap35n">0 selected</span><button class="chipbtn" id="ap35move">Move selected to\u2026</button><button class="chipbtn" id="ap35clear">Clear</button><button class="chipbtn" id="ap35x">Done</button>';
+  document.body.appendChild(bar);
+  $('ap35move').onclick=ap35MoveSheet;
+  $('ap35clear').onclick=function(){sel={};ap35Mark();ap35Bar();};
+  $('ap35x').onclick=function(){ap35Exit();};
+  ap35BarCount();
+ }
+ function ap35BarCount(){var el=document.getElementById('ap35n');if(el)el.textContent=selCount()+' selected';}
+ function ap35FixMode(on){
+  fixMode=!!on;
+  if(!fixMode)sel={};
+  ap35Mark();ap35Bar();
+  var fb=document.getElementById('ap35fixbtn');
+  if(fb)fb.textContent=fixMode?'Cancel fixing':'Fix photos';
+ }
+ function ap35Exit(){ap35FixMode(false);}
+ document.addEventListener('click',function(e){
+  try{
+   if(!fixMode)return;
+   if(!curPerson)return;
+   if(!(S&&S.tab==='photos'&&S.view&&S.view.view==='person'))return;
+   var t=e.target&&e.target.closest?e.target.closest('#body .t[data-n]'):null;
+   if(!t)return;
+   e.preventDefault();e.stopPropagation();
+   var n=+t.dataset.n;var list=personItems();var it=list[n];if(!it)return;
+   var k=String(it.id).replace(/^phone_/,'');
+   if(has(k))delete sel[k];else sel[k]=1;
+   t.classList.toggle('ap35on',has(k));
+   var c=t.querySelector('.ap35check');
+   if(has(k)){if(!c){c=document.createElement('span');c.className='ap35check';c.innerHTML=(typeof svg==='function')?svg('i-check'):'\u2713';t.appendChild(c);}}
+   else if(c){c.remove();}
+   ap35BarCount();
+  }catch(err){}
+ },true);
+ function ap35MoveSheet(){
+  var n=selCount();
+  if(!n){if(typeof toast==='function')toast('Select photos first','warn');return;}
+  if(curPerson==null)return;
+  var ps=peopleList();
+  var h='<h3>Move '+n+' photo'+(n>1?'s':'')+'</h3><div class="sub">Only the selected photos move. The rest stay with '+esc(personName(curPerson))+'.</div><div class="cards">';
+  for(var i=0;i<ps.length;i++){
+   var p=ps[i];if(p.id===curPerson)continue;
+   var ico;
+   if(p.cover)ico='<div class="ico" style="padding:0;overflow:hidden"><img src="'+p.cover+'" style="width:100%;height:100%;object-fit:cover"></div>';
+   else ico='<div class="ico">'+((typeof svg==='function')?svg('i-people'):'')+'</div>';
+   h+='<button class="card" data-mt="'+p.id+'">'+ico+'<div class="m"><b>'+esc(p.label||('Person '+p.id))+'</b><small>'+(p.n||0)+' photos</small></div></button>';
+  }
+  h+='</div><div class="sheetbtns"><button class="p" id="mtNew">'+((typeof svg==='function')?svg('i-plus'):'')+' New person</button><button id="mtX">Cancel</button></div>';
+  sheet(h);
+  $('mtX').onclick=closeSheet;
+  $$('#sheet [data-mt]').forEach(function(b){
+   b.onclick=function(){var t=+b.getAttribute('data-mt');closeSheet();ap35DoMove(t);};
+  });
+  $('mtNew').onclick=function(){closeSheet();ap35DoMove('new');};
+ }
+ function ap35SelectedFaces(){
+  var list=personItems();var out=[];
+  for(var i=0;i<list.length;i++){
+   var k=String(list[i].id).replace(/^phone_/,'');
+   if(!has(k))continue;
+   var fs=facesOf(curPerson);
+   for(var j=0;j<fs.length;j++){if(String(fs[j].key)===k)out.push(fs[j].id);}
+  }
+  return out;
+ }
+ function ap35DoMove(target){
+  var fids=ap35SelectedFaces();
+  if(!fids.length){if(typeof toast==='function')toast('No matching faces found in the selected photos','warn');return;}
+  if(target==='new'){ap35NewPersonMove(fids);return;}
+  for(var i=0;i<fids.length;i++){try{window.ApertureMedia.reassignFace(fids[i],target);}catch(e){}}
+  if(typeof toast==='function')toast('Moved '+fids.length+' face'+(fids.length>1?'s':'')+' to '+personName(target));
+  var cp=curPerson;ap35Exit();
+  try{if(typeof afterFaceChange==='function')afterFaceChange(cp);}catch(e){}
+ }
+ function ap35NewPersonMove(fids){
+  var before={};var ps=peopleList();
+  for(var i=0;i<ps.length;i++)before[ps[i].id]=1;
+  try{window.ApertureMedia.splitFace(fids[0]);}catch(e){}
+  var tries=0;
+  (function findNew(){
+   tries++;
+   var ps2=peopleList();var nid=null;
+   for(var j=0;j<ps2.length;j++){if(!before[ps2[j].id]){nid=ps2[j].id;break;}}
+   if(nid!=null){
+    for(var k=1;k<fids.length;k++){try{window.ApertureMedia.reassignFace(fids[k],nid);}catch(e){}}
+    if(typeof toast==='function')toast('Created a new person and moved '+fids.length+' face'+(fids.length>1?'s':''));
+    var cp=curPerson;ap35Exit();
+    try{if(typeof afterFaceChange==='function')afterFaceChange(cp);}catch(e){}
+    return;
+   }
+   if(tries<6){setTimeout(findNew,150);}
+   else if(typeof toast==='function')toast('Created a new person from the first face');
+  })();
+ }
+ function ap35InjectUI(){
+  var head=$('head');if(!head)return;
+  if(!document.getElementById('ap35fixbtn')){
+   var b=document.createElement('button');
+   b.id='ap35fixbtn';b.className='chipbtn';b.textContent='Fix photos';
+   var mg=head.querySelector('#manageFaces');
+   if(mg)mg.parentNode.insertBefore(b,mg);else head.insertBefore(b,head.firstChild);
+   b.onclick=function(){ap35FixMode(!fixMode);};
+  }
+  if(!document.getElementById('ap35sort')){
+   var row=document.createElement('div');row.id='ap35sort';row.className='ap35sort';
+   row.innerHTML='<button data-sk="new" class="on">Newest</button><button data-sk="old">Oldest</button><button data-sk="name">Name</button><button data-sk="size">Size</button>';
+   head.appendChild(row);
+   row.addEventListener('click',function(e){
+    var t=e.target&&e.target.closest?e.target.closest('button[data-sk]'):null;
+    if(!t)return;
+    sortKey=t.dataset.sk;
+    $$('#ap35sort button').forEach(function(x){x.classList.toggle('on',x===t);});
+    ap35Render();
+   });
+  }
+ }
+ var _prevOpenPerson=window.openPerson;
+ window.openPerson=function(id,name){
+  if(_prevOpenPerson)_prevOpenPerson(id,name);
+  try{
+   curPerson=+id;fixMode=false;sel={};
+   ap35InjectUI();ap35Bar();ap35Render();
+  }catch(e){}
+ };
+}catch(e){}
+})();
+</script>
 </body></html>
