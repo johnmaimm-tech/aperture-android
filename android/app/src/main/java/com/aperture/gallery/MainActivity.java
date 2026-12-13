@@ -929,45 +929,72 @@ public class MainActivity extends Activity {
         return c;
     }
 
+    private String iaGrab(String s, String a, String b) {
+        int i = s.indexOf(a);
+        if (i < 0) return "";
+        i += a.length();
+        int j = s.indexOf(b, i);
+        return j < 0 ? "" : s.substring(i, j);
+    }
+
+    private String iaXmlUnescape(String s) {
+        return s.replace("&amp;", "&").replace("&lt;", "<").replace("&gt;", ">")
+                .replace("&quot;", "\"").replace("&#39;", "'");
+    }
+
+    private long iaParseIso(String iso) {
+        try {
+            String s = iso == null ? "" : iso;
+            int dot = s.indexOf('.');
+            if (dot > 0) s = s.substring(0, dot);
+            else { int z = s.indexOf('Z'); if (z > 0) s = s.substring(0, z); }
+            java.text.SimpleDateFormat sdf = new java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss", java.util.Locale.US);
+            sdf.setTimeZone(java.util.TimeZone.getTimeZone("UTC"));
+            return sdf.parse(s).getTime() / 1000;
+        } catch (Exception e) { return System.currentTimeMillis() / 1000; }
+    }
+
     private void iaRefreshList() {
         if ("running".equals(iaListStateStr)) return;
         iaListStateStr = "running";
+        final String auth = "LOW " + BuildConfig.IA_ACCESS + ":" + BuildConfig.IA_SECRET;
         new Thread(() -> {
             JSONArray items = new JSONArray();
             try {
-                HttpURLConnection s = iaConn("GET",
-                        "https://archive.org/advancedsearch.php?q=identifier%3Aaperture-*&fl%5B%5D=identifier&rows=500&output=json",
-                        null, null);
-                JSONObject resp = new JSONObject(iaRead(s.getInputStream())).optJSONObject("response");
-                JSONArray docs = resp == null ? new JSONArray() : resp.optJSONArray("docs");
-                if (docs == null) docs = new JSONArray();
+                HttpURLConnection root = iaConn("GET", "https://s3.us.archive.org/", auth, null);
+                String xml = iaRead(root.getInputStream());
+                java.util.List<String> buckets = new java.util.ArrayList<>();
+                java.util.regex.Matcher bm = java.util.regex.Pattern.compile("<Name>(.*?)</Name>").matcher(xml);
+                while (bm.find()) buckets.add(iaXmlUnescape(bm.group(1)));
                 int idx = 0;
-                for (int i = 0; i < docs.length(); i++) {
-                    String id = docs.optJSONObject(i).optString("identifier", "");
-                    if (id.isEmpty()) continue;
+                for (String b : buckets) {
                     try {
-                        HttpURLConnection m = iaConn("GET", "https://archive.org/metadata/" + id, null, null);
-                        JSONObject meta = new JSONObject(iaRead(m.getInputStream()));
-                        JSONArray files = meta.optJSONArray("files");
-                        if (files == null) continue;
-                        for (int f = 0; f < files.length(); f++) {
-                            JSONObject fo = files.optJSONObject(f);
-                            String name = fo.optString("name", "");
-                            String fmt = fo.optString("format", "");
-                            if (name.isEmpty() || fmt.contains("Metadata") || fmt.contains("BitTorrent")
-                                    || fmt.contains("Thumb") || name.endsWith("_meta.xml") || name.endsWith("_files.xml")) continue;
+                        HttpURLConnection c = iaConn("GET", "https://s3.us.archive.org/" + b, auth, null);
+                        String bx = iaRead(c.getInputStream());
+                        String[] chunks = bx.split("<Contents>");
+                        for (int ci = 1; ci < chunks.length; ci++) {
+                            String ch = chunks[ci];
+                            String key = iaXmlUnescape(iaGrab(ch, "<Key>", "</Key>"));
+                            String sizeS = iaGrab(ch, "<Size>", "</Size>");
+                            String lm = iaGrab(ch, "<LastModified>", "</LastModified>");
+                            if (key.isEmpty()) continue;
+                            String low = key.toLowerCase();
+                            if (low.endsWith("_meta.xml") || low.endsWith("_files.xml") || low.endsWith(".torrent")
+                                    || low.endsWith(".sqlite") || low.contains("__ia_thumb") || low.endsWith("_thumb.jpg")) continue;
+                            long size = 0;
+                            try { size = Long.parseLong(sizeS); } catch (Exception ig) {}
                             JSONObject it = new JSONObject();
                             it.put("id", idx++);
-                            it.put("ia_id", id);
-                            it.put("ia_path", name);
-                            it.put("name", name.substring(name.lastIndexOf('/') + 1));
-                            it.put("size", fo.optLong("size", 0));
-                            it.put("kind", name.matches(".*\\.(mp4|mov|mkv|webm|3gp)$") ? "video" : "image");
-                            it.put("taken_at", fo.optLong("mtime", System.currentTimeMillis() / 1000));
+                            it.put("ia_id", b);
+                            it.put("ia_path", key);
+                            it.put("name", key.substring(key.lastIndexOf('/') + 1));
+                            it.put("size", size);
+                            it.put("kind", low.matches(".*\\.(mp4|mov|mkv|webm|3gp)$") ? "video" : "image");
+                            it.put("taken_at", iaParseIso(lm));
                             it.put("storage_state", "cloud");
-                            it.put("cloud_folder", name.contains("/") ? name.substring(0, name.lastIndexOf('/')) : "");
-                            it.put("full_url", "https://archive.org/download/" + id + "/" + name);
-                            it.put("thumb_url", "https://archive.org/download/" + id + "/" + name);
+                            it.put("cloud_folder", key.contains("/") ? key.substring(0, key.lastIndexOf('/')) : "");
+                            it.put("full_url", "https://archive.org/download/" + b + "/" + key.replace(" ", "%20"));
+                            it.put("thumb_url", "https://archive.org/download/" + b + "/" + key.replace(" ", "%20"));
                             items.put(it);
                         }
                     } catch (Exception ignored) {}

@@ -3170,7 +3170,7 @@ function iaCloudTab(){
   body.innerHTML=skels(8);
   pollDone(renderRoot);
  };
- renderRoot();
+ if(iaItems().length===0&&iaState()!=='running'){window.ApertureMedia.iaRefresh();body.innerHTML=skels(8);pollDone(renderRoot);}else{renderRoot();}
 }
 function renderRoot(){
  var ia=iaItems();var st=iaState();
