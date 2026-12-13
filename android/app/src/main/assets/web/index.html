@@ -962,6 +962,17 @@ nav button[data-tab="trash"].on{background:linear-gradient(140deg,#fb7185,#e11d4
 .card .n{font-size:15px}
 </style>
 
+<style>
+.chipbtn svg,.navbtn svg,.sheetbtns button svg,.sheetbtns a svg,.tag svg,.apcrumb svg{width:16px!important;height:16px!important;flex:none!important}
+.banner{padding:12px!important;gap:10px!important;align-items:center!important}
+.banner>span:first-child,.banner>.ico{width:40px!important;height:40px!important;flex:0 0 40px!important;border-radius:12px;display:grid;place-items:center;background:var(--s2)}
+.banner>span:first-child svg,.banner>.ico svg{width:20px!important;height:20px!important}
+.banner>div{flex:1;min-width:0}
+#iaBar{display:flex;gap:8px;align-items:center;padding:2px 2px 8px}
+#iaBar .chipbtn{min-height:38px}
+#iaBar>span{font-size:11.5px;color:var(--dim)}
+</style>
+
 </head><body>
 <svg class="sprite" aria-hidden="true"><defs>
 <symbol id="i-back" viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></symbol>
@@ -3308,6 +3319,74 @@ document.addEventListener('click',function(e){
  var b=e.target.closest&&e.target.closest('nav button[data-tab="albums"]');
  if(b)window._apAlbumView={app:null,bucket:null,bucketName:''};
 },true);
+})();
+</script>
+
+<script>
+(function(){
+if(window._apPhase14)return;window._apPhase14=true;
+function _ap14Cloud(){
+ var body=$('body'),head=$('head');
+ if(!window.ApertureMedia){head.innerHTML='';body.innerHTML='<div class="empty"><div class="big">'+svg('i-cloud')+'</div><b>Direct Archive needs the Android app</b></div>';return}
+ head.innerHTML='<div id="iaBar"><button class="chipbtn p" id="iaSync">'+svg('i-refresh')+'Refresh</button><span>Direct to Internet Archive</span></div>';
+ $('iaSync').onclick=function(){window.ApertureMedia.iaRefresh();load()};
+ body.innerHTML=skels(8);
+ window.ApertureMedia.iaRefresh();
+ load();
+ function localMap(){
+  var L=window._apLocalMedia;
+  if(!Array.isArray(L)){try{L=JSON.parse(window.ApertureMedia.getMedia()||'[]')}catch(e){L=[]}window._apLocalMedia=L}
+  var m=new Map();L.forEach(function(it){m.set(String(it.name).toLowerCase(),it)});return m;
+ }
+ function sections(){
+  var ia=[];try{ia=JSON.parse(window.ApertureMedia.iaList()||'[]')}catch(e){}
+  var lm=localMap();var both=[],cloud=[];
+  ia.forEach(function(it){
+   var o={};for(var k in it)o[k]=it[k];
+   var local=lm.get(String(it.name).toLowerCase());
+   if(local){o.storage_state='both';o.local_id=local.id;both.push(o)}
+   else{o.storage_state='cloud';cloud.push(o)}
+  });
+  return{both:both,cloud:cloud};
+ }
+ function load(){
+  var st=window.ApertureMedia.iaListState();
+  if(st==='running'){setTimeout(load,800);return}
+  root();
+ }
+ function root(){
+  var s=sections();
+  body.innerHTML='<div style="padding:10px 2px;display:flex;flex-direction:column;gap:10px">'+
+   '<div class="cards">'+
+   '<button class="card" data-sec="both"><div class="ico">'+svg('i-phone')+'</div><div class="m"><b>Phone and Cloud</b><small>On your phone and online</small></div><span class="n">'+s.both.length+'</span></button>'+
+   '<button class="card" data-sec="cloud"><div class="ico">'+svg('i-cloud')+'</div><div class="m"><b>Cloud only</b><small>Stored online</small></div><span class="n">'+s.cloud.length+'</span></button>'+
+   '</div><div style="font-size:12px;color:var(--dim);padding:2px">Open a location to browse its files.</div></div>';
+  body.querySelectorAll('[data-sec]').forEach(function(b){b.onclick=function(){
+   grid(b.dataset.sec==='both'?s.both:s.cloud,b.dataset.sec);
+  }});
+ }
+ function grid(items,sec){
+  items.forEach(function(it,i){it.id=i});
+  window.cloudItems=items;S.items=items;window._apCloudSec=sec;
+  if(!items.length){body.innerHTML='<div class="empty"><div class="big">'+svg('i-cloud')+'</div><b>Nothing here</b>'+(sec==='both'?'No files are on both phone and Archive yet.':'No cloud-only files yet.')+'</div>';return}
+  var h='<div class="apcrumb"><button class="chipbtn" id="cBack">'+svg('i-back')+'</button><b>'+(sec==='both'?'Phone and Cloud':'Cloud only')+'</b></div><div class="grid" id="cloudGrid">';
+  items.forEach(function(it,i){h+='<button class="t" data-id="'+it.id+'" data-n="'+i+'">'+(it.kind==='video'?'<span class="play"><i>'+svg('i-play')+'</i></span>':'')+'<img loading="lazy" src="'+it.thumb_url+'" alt="'+esc(it.name)+'"><span class="pick">'+svg('i-check')+'</span></button>'});
+  h+='</div>';
+  body.innerHTML=h;
+  $('cBack').onclick=root;
+ }
+}
+window.cloudTab=_ap14Cloud;
+window.cloudDeletePhone=function(ids){
+ var items=(ids||[]).map(function(id){return (window.cloudItems||[]).find(function(x){return x.id===id})}).filter(Boolean);
+ var keys=items.map(function(it){return String(it.local_id||'').replace(/^phone_/,'')}).filter(Boolean);
+ if(!keys.length)return toast('Nothing on the phone in this selection','warn');
+ if(!confirm('Remove '+keys.length+' file(s) from this phone? Cloud copies stay online.'))return;
+ try{window.ApertureMedia.trashMedia(JSON.stringify(keys),true);toast('Removed from phone; cloud copies kept')}catch(e){toast('Could not remove from phone','bad')}
+ S.sel.clear();S.selMode=false;paint();selBar();
+ window._apLocalMedia=null;
+ setTimeout(function(){window.ApertureMedia.iaRefresh();cloudTab()},900);
+};
 })();
 </script>
 
