@@ -509,7 +509,6 @@ public class MainActivity extends Activity {
                 if (cached != null) {
                     Map<String, String> hh = new HashMap<>();
                     hh.put("Cache-Control", "private, max-age=86400");
-                    thumbCache.put(key, output.toByteArray());
                 return new WebResourceResponse("image/jpeg", null, 200, "OK", hh, new ByteArrayInputStream(cached));
                 }
                 Bitmap bitmap = null;
@@ -538,6 +537,7 @@ public class MainActivity extends Activity {
                     ByteArrayOutputStream output = new ByteArrayOutputStream();
                     bitmap.compress(Bitmap.CompressFormat.JPEG, 82, output);
                     bitmap.recycle();
+                    thumbCache.put(key, output.toByteArray());
                     Map<String, String> headers = new HashMap<>();
                     headers.put("Cache-Control", "private, max-age=3600");
                     return new WebResourceResponse("image/jpeg", null,
