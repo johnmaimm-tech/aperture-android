@@ -1476,39 +1476,39 @@ public class MainActivity extends Activity {
         for (int i = 0; i < s.length(); i++) { char ch = s.charAt(i); if (ch == '"' || ch == '\\') sb.append('\\'); sb.append(ch); }
         return sb.toString();
     }
-    private SQLiteDatabase getTgDb() {
+    private android.database.sqlite.SQLiteDatabase getTgDb() {
         return openOrCreateDatabase("tg_cloud.db", MODE_PRIVATE, null);
     }
     private void saveTgMapping(String key, int messageId, String fileId, String name, long size) {
         try {
-            SQLiteDatabase d = getTgDb();
+            android.database.sqlite.SQLiteDatabase d = getTgDb();
             d.execSQL("CREATE TABLE IF NOT EXISTS tg_map(key TEXT PRIMARY KEY, msg_id INTEGER, file_id TEXT, name TEXT, size INTEGER)");
-            ContentValues v = new ContentValues();
+            android.content.ContentValues v = new android.content.ContentValues();
             v.put("key", key); v.put("msg_id", messageId); v.put("file_id", fileId); v.put("name", name); v.put("size", size);
-            d.insertWithOnConflict("tg_map", null, v, SQLiteDatabase.CONFLICT_REPLACE);
+            d.insertWithOnConflict("tg_map", null, v, android.database.sqlite.SQLiteDatabase.CONFLICT_REPLACE);
         } catch (Exception ignored) {}
     }
     private String[] loadTgMapping(String key) {
         try {
-            SQLiteDatabase d = getTgDb();
+            android.database.sqlite.SQLiteDatabase d = getTgDb();
             d.execSQL("CREATE TABLE IF NOT EXISTS tg_map(key TEXT PRIMARY KEY, msg_id INTEGER, file_id TEXT, name TEXT, size INTEGER)");
-            Cursor c = d.rawQuery("SELECT msg_id, file_id, name FROM tg_map WHERE key=?", new String[]{key});
+            android.database.Cursor c = d.rawQuery("SELECT msg_id, file_id, name FROM tg_map WHERE key=?", new String[]{key});
             if (c.moveToFirst()) { String[] r = {String.valueOf(c.getInt(0)), c.getString(1), c.getString(2)}; c.close(); return r; }
             c.close();
         } catch (Exception ignored) {}
         return null;
     }
     private void deleteTgMapping(String key) {
-        try { SQLiteDatabase d = getTgDb(); d.delete("tg_map", "key=?", new String[]{key}); } catch (Exception ignored) {}
+        try { android.database.sqlite.SQLiteDatabase d = getTgDb(); d.delete("tg_map", "key=?", new String[]{key}); } catch (Exception ignored) {}
     }
     private String getAllTgMappings() {
-        JSONArray arr = new JSONArray();
+        org.json.JSONArray arr = new org.json.JSONArray();
         try {
-            SQLiteDatabase d = getTgDb();
+            android.database.sqlite.SQLiteDatabase d = getTgDb();
             d.execSQL("CREATE TABLE IF NOT EXISTS tg_map(key TEXT PRIMARY KEY, msg_id INTEGER, file_id TEXT, name TEXT, size INTEGER)");
-            Cursor c = d.rawQuery("SELECT key, name, size FROM tg_map", null);
+            android.database.Cursor c = d.rawQuery("SELECT key, name, size FROM tg_map", null);
             while (c.moveToNext()) {
-                JSONObject o = new JSONObject();
+                org.json.JSONObject o = new org.json.JSONObject();
                 o.put("key", c.getString(0)); o.put("name", c.getString(1)); o.put("size", c.getLong(2));
                 arr.put(o);
             }
@@ -1516,662 +1516,59 @@ public class MainActivity extends Activity {
         } catch (Exception ignored) {}
         return arr.toString();
     }
-    private class MediaBridge {
-
-        @JavascriptInterface
-        public String getMedia() {
-            try {
-                return scanMedia();
-            } catch (Exception e) {
-                return "[]";
-            }
-        }
-
-        @JavascriptInterface
-        public boolean hasPermission() {
-            return canReadImages() || canReadVideos();
-        }
-
-        @JavascriptInterface
-        public void requestPermission() {
-            runOnUiThread(() -> requestMediaPermissions());
-        }
-
-        @JavascriptInterface
-        public boolean isPartialAccess() {
-            return isPartial();
-        }
-
-        @JavascriptInterface
-        public String getExif(String key) {
-            try {
-                return readExif(key);
-            } catch (Exception e) {
-                return "{}";
-            }
-        }
-
-        @JavascriptInterface
-        public void saveCopy(String key) {
-            saveLocalCopy(key);
-        }
-
-        @JavascriptInterface
-        public String getPlaces() {
-            try { return placesJson(); } catch (Exception e) { return "{}"; }
-        }
-
-        @JavascriptInterface
-        public void scanPlaces() {
-            startPlacesScan();
-        }
-
-        @JavascriptInterface
-        public String placeName(double lat, double lon) {
-            try {
-                String nm = nearestPlaceName(lat, lon);
-                if (nm != null && !nm.isEmpty()) return nm;
-            } catch (Exception ignored) {}
-            try { return onlinePlaceName(lat, lon); } catch (Exception e) { return ""; }
-        }
-
-        @JavascriptInterface
-        public void startFaceScan() { faceEngine.startScan(); }
-
-        @JavascriptInterface
-        public void stopFaceScan() { faceEngine.stopScan(); }
-
-        @JavascriptInterface
-        public String faceScanStatus() { return faceEngine.status(); }
-
-        @JavascriptInterface
-        public String getPeople() { return faceEngine.getPeople(); }
-
-        @JavascriptInterface
-        public String getPersonMedia(int personId) { return faceEngine.getPersonMedia(personId); }
-
-        @JavascriptInterface
-        public void renamePerson(int id, String label) { faceEngine.renamePerson(id, label); }
-
-        @JavascriptInterface
-        public String getPersonFaces(int personId) { return faceEngine.getPersonFaces(personId); }
-
-        @JavascriptInterface
-        public void mergePeople(int src, int dst) { faceEngine.mergePeople(src, dst); }
-
-        @JavascriptInterface
-        public void splitFace(int faceId) { faceEngine.splitFace(faceId); }
-
-        @JavascriptInterface
-        public void reassignFace(int faceId, int personId) { faceEngine.reassignFace(faceId, personId); }
-
-        @JavascriptInterface
-        public void openInPlayer(String key) {
-            final Uri u = resolveUri(key);
-            if (u == null) { toast("Media unavailable"); return; }
-            final String type = getContentResolver().getType(u);
-            runOnUiThread(() -> {
-                try {
-                    Intent i = new Intent(Intent.ACTION_VIEW);
-                    i.setDataAndType(u, type == null ? "*/*" : type);
-                    i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-                    startActivity(i);
-                } catch (Exception e) { toast("No player available"); }
-            });
-        }
-
-
-        @JavascriptInterface
-        public String mediaBase() { return MainActivity.this.mediaBase(); }
-
-        @JavascriptInterface
-        public String apUploadNow(String key, String name, String mime, long size) {
-            return iaUploadLocal(key, name, mime, size);
-        }
-
-        @JavascriptInterface
-        public String iaUploadLocal(String key, String name, String mime, long size) {
-            int status = 0; String err = "";
-            for (int attempt = 0; attempt < 3; attempt++) {
-                try {
-                    Uri uri = resolveUri(key);
-                    if (uri == null) return "{\"ok\":false,\"error\":\"no media\"}";
-                    long total = size > 0 ? size : sizeOf(uri);
-                    String item = iaItemId(BuildConfig.IA_ACCESS);
-                    String enc = java.net.URLEncoder.encode(name, "UTF-8").replace("+", "%20");
-                    java.net.URL u = new java.net.URL("https://s3.us.archive.org/" + item + "/" + enc);
-                    HttpURLConnection c = (HttpURLConnection) u.openConnection();
-                    c.setConnectTimeout(30000); c.setReadTimeout(120000);
-                    c.setDoOutput(true); c.setFixedLengthStreamingMode(total > 0 ? total : 0);
-                    c.setRequestMethod("PUT");
-                    c.setRequestProperty("Authorization", "LOW " + BuildConfig.IA_ACCESS + ":" + BuildConfig.IA_SECRET);
-                    c.setRequestProperty("Content-Type", mime == null ? "application/octet-stream" : mime);
-                    c.setRequestProperty("x-archive-queue-derive", "0");
-                    c.setRequestProperty("x-archive-size-hint", String.valueOf(total > 0 ? total : 0));
-                    c.setRequestProperty("x-archive-auto-make-bucket", "1");
-                    OutputStream os = c.getOutputStream();
-                    InputStream is = getContentResolver().openInputStream(uri);
-                    byte[] buf = new byte[1 << 16]; int r;
-                    while (is != null && (r = is.read(buf)) > 0) os.write(buf, 0, r);
-                    if (is != null) is.close();
-                    os.flush(); os.close();
-                    status = c.getResponseCode();
-                    if (status == 200 || status == 201) return "{\"ok\":true,\"status\":" + status + "}";
-                    err = "HTTP " + status;
-                    if (status != 429 && status < 500) break;
-                } catch (Exception e) { err = String.valueOf(e.getMessage()); }
-                try { Thread.sleep(1000L * (1 << attempt)); } catch (Exception ignored) {}
-            }
-            return "{\"ok\":false,\"status\":" + status + ",\"error\":\"" + err.replace("\"", "'") + "\"}";
-        }
-
-        @JavascriptInterface
-        public double getPersonThreshold(int id) { return faceEngine.getPersonThreshold(id); }
-
-        @JavascriptInterface
-        public void setPersonThreshold(int id, double t) { faceEngine.setPersonThreshold(id, t); }
-
-        @JavascriptInterface
-        public void saveEditedPhoto(String base64, String name) {
-            final String data = base64 == null ? "" : base64;
-            final String nm = (name == null || name.trim().isEmpty()) ? "Aperture-edit.jpg" : name.trim();
-            new Thread(() -> {
-                try {
-                    int comma = data.indexOf(',');
-                    byte[] bytes = android.util.Base64.decode(
-                            comma >= 0 ? data.substring(comma + 1) : data,
-                            android.util.Base64.DEFAULT);
-                    saveEditedBytes(bytes, nm);
-                    toast("Saved " + nm);
-                } catch (Exception e) { toast("Could not save edit"); }
-            }).start();
-        }
-
-        @JavascriptInterface
-        public void setImmersive(final boolean on) {
-            runOnUiThread(() -> {
-                View decor = getWindow().getDecorView();
-                if (on) {
-                    decor.setSystemUiVisibility(View.SYSTEM_UI_FLAG_FULLSCREEN
-                            | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
-                            | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
-                            | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
-                            | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION);
-                } else {
-                    decor.setSystemUiVisibility(View.SYSTEM_UI_FLAG_VISIBLE);
-                }
-            });
-        }
-
-        @JavascriptInterface
-        public void shareMedia(String keysJson) {
-            try {
-                JSONArray arr = new JSONArray(keysJson);
-                final ArrayList<Uri> uris = new ArrayList<>();
-                String common = null;
-                boolean mixed = false;
-                for (int i = 0; i < arr.length(); i++) {
-                    Uri u = resolveUri(arr.getString(i));
-                    if (u == null) continue;
-                    uris.add(u);
-                    String t = getContentResolver().getType(u);
-                    if (t == null) t = "*/*";
-                    String base = t.contains("/") ? t.substring(0, t.indexOf('/')) : "*";
-                    if (common == null) common = base;
-                    else if (!common.equals(base)) mixed = true;
-                }
-                if (uris.isEmpty()) { toast("Nothing to share"); return; }
-                final String type = mixed ? "*/*" : (common == null ? "*/*" : common + "/*");
-                runOnUiThread(() -> {
-                    Intent intent = new Intent(uris.size() > 1
-                            ? Intent.ACTION_SEND_MULTIPLE : Intent.ACTION_SEND);
-                    intent.setType(type);
-                    if (uris.size() > 1) {
-                        intent.putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris);
-                    } else {
-                        intent.putExtra(Intent.EXTRA_STREAM, uris.get(0));
-                    }
-                    intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-                    startActivity(Intent.createChooser(intent, "Share via"));
-                });
-            } catch (Exception e) {
-                toast("Could not share");
-            }
-        }
-
-        @JavascriptInterface
-        public boolean iaHasKeys() {
-            return !BuildConfig.IA_ACCESS.isEmpty() && !BuildConfig.IA_SECRET.isEmpty();
-        }
-
-        @JavascriptInterface
-        public void iaRefresh() { iaRefreshList(); }
-
-        @JavascriptInterface
-        public String iaList() { return iaListJson; }
-
-        @JavascriptInterface
-        public String iaListState() { return iaListStateStr; }
-
-        @JavascriptInterface
-        public void iaUpload(String key, String name, String access, String secret) {
-            String a = (access == null || access.isEmpty()) ? BuildConfig.IA_ACCESS : access;
-            String s = (secret == null || secret.isEmpty()) ? BuildConfig.IA_SECRET : secret;
-            iaUploadDo(key, name, a, s);
-        }
-
-        @JavascriptInterface
-        public String iaUploadStatus() { return iaUpJson; }
-
-        @JavascriptInterface
-        public void iaDelete(String id, String path, String access, String secret) {
-            final String a = (access == null || access.isEmpty()) ? BuildConfig.IA_ACCESS : access;
-            final String s = (secret == null || secret.isEmpty()) ? BuildConfig.IA_SECRET : secret;
-            new Thread(() -> {
-                try {
-                    HttpURLConnection c = iaConn("DELETE", "https://s3.us.archive.org/" + id + "/" + path,
-                            "LOW " + a + ":" + s, null);
-                    c.getResponseCode();
-                } catch (Exception ignored) {}
-            }).start();
-        }
-
-        @JavascriptInterface
-        public void iaDownload(String id, String path, String name) {
-            DownloadManager.Request r = new DownloadManager.Request(
-                    Uri.parse("https://archive.org/download/" + id + "/" + path));
-            r.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
-            r.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, name);
-            ((DownloadManager) getSystemService(Context.DOWNLOAD_SERVICE)).enqueue(r);
-            toast("Download started");
-        }
-
-        @JavascriptInterface
-        public void iaForget(String iaId, String path) { iaForgetDo(iaId, path); }
-
-        @JavascriptInterface
-        public void iaDownloadToGallery(String id, String path, String name, String kind) {
-            String low = name == null ? "" : name.toLowerCase();
-            String mime = low.endsWith(".png") ? "image/png"
-                    : low.endsWith(".webp") ? "image/webp"
-                    : low.endsWith(".gif") ? "image/gif"
-                    : low.endsWith(".mp4") ? "video/mp4"
-                    : low.endsWith(".mov") ? "video/quicktime"
-                    : low.endsWith(".mkv") ? "video/x-matroska"
-                    : low.endsWith(".webm") ? "video/webm"
-                    : "image/jpeg";
-            iaDownloadGallery("https://archive.org/download/" + id + "/" + String.valueOf(path).replace(" ", "%20"), name, mime);
-        }
-
-        @JavascriptInterface
-        public String iaDownloadStatus() { return iaDlJson; }
-
-        @JavascriptInterface
-        public void faceRescan() { faceEngine.clearAll(); faceEngine.startScan(); }
-
-        @JavascriptInterface
-        public String getPersonMediaAlone(int personId) { return faceEngine.getPersonMediaAlone(personId); }
-
-        @JavascriptInterface
-        public String getPeopleMediaExact(String csv) { return faceEngine.getPeopleMediaExact(csv); }
-
-        @JavascriptInterface
-        public void refresh() {
-            cachedMedia = null;
-            cachedTrashed = null;
-            notifyGallery();
-        }
-
-        @JavascriptInterface
-        public String getTrashedMedia() {
-            try {
-                return scanTrashed();
-            } catch (Exception e) {
-                return "[]";
-            }
-        }
-
-        @JavascriptInterface
-        public void trashMedia(String keysJson, boolean trash) {
-            try {
-                JSONArray arr = new JSONArray(keysJson);
-                final List<Uri> uris = new ArrayList<>();
-                for (int i = 0; i < arr.length(); i++) {
-                    Uri u = resolveUri(arr.getString(i));
-                    if (u != null) uris.add(u);
-                }
-                runOnUiThread(() -> requestTrash(uris, trash));
-            } catch (Exception e) {
-                toast("Could not update trash");
-            }
-        }
-
-        @JavascriptInterface
-        public void deleteMedia(String keysJson) {
-            try {
-                JSONArray arr = new JSONArray(keysJson);
-                final List<Uri> uris = new ArrayList<>();
-                for (int i = 0; i < arr.length(); i++) {
-                    Uri u = resolveUri(arr.getString(i));
-                    if (u != null) uris.add(u);
-                }
-                runOnUiThread(() -> requestDelete(uris));
-            } catch (Exception e) {
-                toast("Could not delete");
-            }
-        }
+    private String tgApi(String method, String query, byte[] body, String contentType) throws Exception {
+        String url = "https://api.telegram.org/bot" + com.aperture.gallery.BuildConfig.TELEGRAM_BOT_TOKEN + "/" + method;
+        if (query != null && !query.isEmpty()) url += "?" + query;
+        java.net.HttpURLConnection c = (java.net.HttpURLConnection) new java.net.URL(url).openConnection();
+        c.setConnectTimeout(30000); c.setReadTimeout(120000);
+        c.setRequestMethod(body == null ? "GET" : "POST");
+        if (contentType != null) c.setRequestProperty("Content-Type", contentType);
+        if (body != null) { c.setDoOutput(true); c.setFixedLengthStreamingMode(body.length); c.getOutputStream().write(body); }
+        int code = c.getResponseCode();
+        java.io.InputStream is = code >= 400 ? c.getErrorStream() : c.getInputStream();
+        java.io.ByteArrayOutputStream bo = new java.io.ByteArrayOutputStream();
+        if (is != null) { byte[] b = new byte[8192]; int r; while ((r = is.read(b)) > 0) bo.write(b, 0, r); is.close(); }
+        return bo.toString("UTF-8");
     }
-
-    private void hideCustomView() {
-        if (customView == null) return;
-        FrameLayout decor = (FrameLayout) getWindow().getDecorView();
-        decor.removeView(customView);
-        customView = null;
-        webView.setVisibility(View.VISIBLE);
-        decor.setSystemUiVisibility(View.SYSTEM_UI_FLAG_VISIBLE);
-        getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-        if (customViewCallback != null) {
-            customViewCallback.onCustomViewHidden();
-            customViewCallback = null;
-        }
+    private String tgGetFile(String fileId) throws Exception {
+        String resp = tgApi("getFile", "file_id=" + java.net.URLEncoder.encode(fileId, "UTF-8"), null, null);
+        org.json.JSONObject j = new org.json.JSONObject(resp);
+        if (!j.optBoolean("ok")) throw new Exception(j.optString("description", "getFile failed"));
+        return j.getJSONObject("result").getString("file_path");
     }
-
-    @Override
-    protected void onCreate(Bundle savedInstanceState) {
-        super.onCreate(savedInstanceState);
-
-        webView = new WebView(this);
-        setContentView(webView);
-
-        WebSettings settings = webView.getSettings();
-        settings.setJavaScriptEnabled(true);
-        settings.setDomStorageEnabled(true);
-        settings.setDatabaseEnabled(true);
-        settings.setAllowFileAccess(true);
-        settings.setAllowContentAccess(true);
-        settings.setJavaScriptCanOpenWindowsAutomatically(true);
-        settings.setSupportMultipleWindows(false);
-        settings.setMixedContentMode(WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE);
-        settings.setMediaPlaybackRequiresUserGesture(false);
-        settings.setSupportZoom(false);
-        settings.setBuiltInZoomControls(false);
-        settings.setDisplayZoomControls(false);
-        settings.setUseWideViewPort(false);
-        settings.setLoadWithOverviewMode(true);
-        settings.setRenderPriority(WebSettings.RenderPriority.HIGH);
-
-        startMediaServer();
-        webView.addJavascriptInterface(new MediaBridge(), "ApertureMedia");
-        webView.addJavascriptInterface(new TelegramBridge(), "ApertureTG");
-        faceEngine = new FaceEngine(this, () -> notifyPeople());
-
-        webView.setWebViewClient(new WebViewClient() {
-
-            @Override
-            public WebResourceResponse shouldInterceptRequest(
-                    WebView view, WebResourceRequest request) {
-                Uri url = request.getUrl();
-                if ("aperture.local".equals(url.getHost())) {
-                    String path = url.getPath();
-                    if (path != null && path.startsWith("/thumb/")) {
-                        return mediaResponse(path.substring(7), true);
-                    }
-                    if (path != null && path.startsWith("/media/")) {
-                        pendingRange = request.getRequestHeaders().get("Range");
-                        return mediaResponse(path.substring(7), false);
-                    }
-                    if (path != null && path.startsWith("/face/")) {
-                        try {
-                            int fid = Integer.parseInt(path.substring(6));
-                            File f = faceEngine.faceFile(fid);
-                            if (f.exists()) {
-                                return new WebResourceResponse("image/jpeg", null,
-                                        200, "OK", new HashMap<>(),
-                                        new FileInputStream(f));
-                            }
-                        } catch (Exception ignored) {
-                        }
-                        return notFound();
-                    }
-                    return shellResponse(path);
-                }
-                return super.shouldInterceptRequest(view, request);
-            }
-
-            @SuppressWarnings("deprecation")
-            @Override
-            public WebResourceResponse shouldInterceptRequest(
-                    WebView view, String url) {
-                Uri parsed = Uri.parse(url);
-                if ("aperture.local".equals(parsed.getHost())) {
-                    String path = parsed.getPath();
-                    if (path != null && path.startsWith("/thumb/")) {
-                        return mediaResponse(path.substring(7), true);
-                    }
-                    if (path != null && path.startsWith("/media/")) {
-                        pendingRange = null;
-                        return mediaResponse(path.substring(7), false);
-                    }
-                    if (path != null && path.startsWith("/face/")) {
-                        try {
-                            int fid = Integer.parseInt(path.substring(6));
-                            File f = faceEngine.faceFile(fid);
-                            if (f.exists()) {
-                                return new WebResourceResponse("image/jpeg", null,
-                                        200, "OK", new HashMap<>(),
-                                        new FileInputStream(f));
-                            }
-                        } catch (Exception ignored) {
-                        }
-                        return notFound();
-                    }
-                    return shellResponse(path);
-                }
-                return super.shouldInterceptRequest(view, url);
-            }
-        });
-
-        webView.setWebChromeClient(new WebChromeClient() {
-            @Override
-            public boolean onShowFileChooser(
-                    WebView view, ValueCallback<Uri[]> callback,
-                    FileChooserParams params) {
-                if (fileCallback != null) fileCallback.onReceiveValue(null);
-                fileCallback = callback;
-                try {
-                    Intent intent = params.createIntent();
-                    startActivityForResult(intent, FILE_REQUEST);
-                } catch (Exception e) {
-                    fileCallback = null;
-                    Toast.makeText(MainActivity.this,
-                            "Unable to open file picker", Toast.LENGTH_SHORT).show();
-                    return false;
-                }
-                return true;
-            }
-
-            @Override
-            public void onShowCustomView(View view, CustomViewCallback callback) {
-                if (customView != null) {
-                    callback.onCustomViewHidden();
-                    return;
-                }
-                customView = view;
-                customViewCallback = callback;
-                webView.setVisibility(View.GONE);
-                FrameLayout decor = (FrameLayout) getWindow().getDecorView();
-                decor.addView(view, new FrameLayout.LayoutParams(
-                        FrameLayout.LayoutParams.MATCH_PARENT,
-                        FrameLayout.LayoutParams.MATCH_PARENT));
-                getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-                decor.setSystemUiVisibility(View.SYSTEM_UI_FLAG_FULLSCREEN
-                        | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
-                        | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY);
-            }
-
-            @Override
-            public void onHideCustomView() {
-                hideCustomView();
-            }
-        });
-
-        webView.setDownloadListener(new DownloadListener() {
-            @Override
-            public void onDownloadStart(String url, String userAgent,
-                                        String contentDisposition, String mimeType,
-                                        long contentLength) {
-                Uri u = Uri.parse(url);
-                if ("aperture.local".equals(u.getHost())) {
-                    String p = u.getPath();
-                    if (p != null && p.startsWith("/media/")) {
-                        saveLocalCopy(p.substring(7));
-                    }
-                    return;
-                }
-                DownloadManager.Request request =
-                        new DownloadManager.Request(u);
-                request.setMimeType(mimeType);
-                request.addRequestHeader("User-Agent", userAgent);
-                request.setNotificationVisibility(DownloadManager.Request
-                        .VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
-                request.setDestinationInExternalPublicDir(
-                        Environment.DIRECTORY_DOWNLOADS,
-                        "Aperture_" + System.currentTimeMillis());
-                DownloadManager manager = (DownloadManager)
-                        getSystemService(Context.DOWNLOAD_SERVICE);
-                manager.enqueue(request);
-                Toast.makeText(MainActivity.this,
-                        "Download started", Toast.LENGTH_SHORT).show();
-            }
-        });
-
-        mediaObserver = new ContentObserver(mainHandler) {
-            @Override
-            public void onChange(boolean selfChange) {
-                mainHandler.removeCallbacks(refreshRunnable);
-                mainHandler.postDelayed(refreshRunnable, 600);
-            }
-        };
-        getContentResolver().registerContentObserver(
-                MediaStore.Images.Media.EXTERNAL_CONTENT_URI, true, mediaObserver);
-        getContentResolver().registerContentObserver(
-                MediaStore.Video.Media.EXTERNAL_CONTENT_URI, true, mediaObserver);
-
-        if (savedInstanceState == null) {
-            webView.loadUrl(HOME_URL);
-        } else {
-            webView.restoreState(savedInstanceState);
-        }
-
-        requestMediaPermissions();
+    private byte[] tgDownloadFile(String filePath) throws Exception {
+        java.net.HttpURLConnection c = (java.net.HttpURLConnection) new java.net.URL("https://api.telegram.org/file/bot" + com.aperture.gallery.BuildConfig.TELEGRAM_BOT_TOKEN + "/" + filePath).openConnection();
+        c.setConnectTimeout(30000); c.setReadTimeout(120000);
+        java.io.InputStream is = c.getInputStream();
+        java.io.ByteArrayOutputStream bo = new java.io.ByteArrayOutputStream();
+        byte[] b = new byte[65536]; int r; while ((r = is.read(b)) > 0) bo.write(b, 0, r);
+        is.close(); return bo.toByteArray();
     }
-
-    @Override
-    public void onRequestPermissionsResult(
-            int requestCode, String[] permissions, int[] grantResults) {
-        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
-        if (requestCode == MEDIA_PERMISSION_REQUEST) {
-            permissionDialogShown = false;
-            cachedMedia = null;
-            notifyGallery();
-        }
+    private static String tgEscape(String s) {
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < s.length(); i++) { char ch = s.charAt(i); if (ch == '"' || ch == '\\') sb.append('\\'); sb.append(ch); }
+        return sb.toString();
     }
-
-    @Override
-    protected void onResume() {
-        super.onResume();
-        if (webView != null) notifyGallery();
-    }
-
-    @Override
-    protected void onActivityResult(
-            int requestCode, int resultCode, Intent data) {
-        super.onActivityResult(requestCode, resultCode, data);
-        if (requestCode == TRASH_REQUEST) {
-            if (resultCode == Activity.RESULT_OK) {
-                cachedMedia = null;
-                cachedTrashed = null;
-                notifyGallery();
-            }
-            return;
-        }
-        if (requestCode == FILE_REQUEST && fileCallback != null) {
-            Uri[] results = null;
-            if (resultCode == Activity.RESULT_OK && data != null) {
-                if (data.getClipData() != null) {
-                    int count = data.getClipData().getItemCount();
-                    results = new Uri[count];
-                    for (int i = 0; i < count; i++) {
-                        results[i] = data.getClipData().getItemAt(i).getUri();
-                    }
-                } else if (data.getData() != null) {
-                    results = new Uri[]{data.getData()};
-                }
-            }
-            fileCallback.onReceiveValue(results);
-            fileCallback = null;
-        }
-    }
-
-    @Override
-    public void onSaveInstanceState(Bundle outState) {
-        super.onSaveInstanceState(outState);
-        if (webView != null) webView.saveState(outState);
-    }
-
-    @Override
-    public void onBackPressed() {
-        if (customView != null) {
-            hideCustomView();
-            return;
-        }
-        if (webView == null) {
-            super.onBackPressed();
-            return;
-        }
-        webView.evaluateJavascript(
-                "(function(){return (window.apertureBack&&window.apertureBack())?true:false;})()",
-                value -> {
-                    if ("true".equals(value)) return;
-                    if (webView.canGoBack()) webView.goBack();
-                    else finish();
-                });
-    }
-
-    @Override
-    protected void onDestroy() {
-        if (mediaObserver != null) {
-            getContentResolver().unregisterContentObserver(mediaObserver);
-        }
-        mainHandler.removeCallbacks(refreshRunnable);
-        placesStop = true;
-        if (faceEngine != null) faceEngine.shutdown();
-        if (fileCallback != null) {
-            fileCallback.onReceiveValue(null);
-            fileCallback = null;
-        }
-        if (webView != null) webView.destroy();
-        super.onDestroy();
-    }    private class TelegramBridge {
-        @JavascriptInterface
+    private class TelegramBridge {
+        @android.webkit.JavascriptInterface
         public String tgHasKeys() {
-            return String.valueOf(!BuildConfig.TELEGRAM_BOT_TOKEN.isEmpty() && !BuildConfig.TELEGRAM_CHANNEL_ID.isEmpty());
+            return String.valueOf(!com.aperture.gallery.BuildConfig.TELEGRAM_BOT_TOKEN.isEmpty() && !com.aperture.gallery.BuildConfig.TELEGRAM_CHANNEL_ID.isEmpty());
         }
-        @JavascriptInterface
+        @android.webkit.JavascriptInterface
         public String tgList() { return "[]"; }
-        @JavascriptInterface
+        @android.webkit.JavascriptInterface
         public String tgUpload(String key, String name, String mime, long size) {
             try {
                 Uri uri = resolveUri(key);
                 if (uri == null) return "{\"ok\":false,\"error\":\"no media\"}";
                 byte[] data;
-                InputStream is = getContentResolver().openInputStream(uri);
-                ByteArrayOutputStream bo = new ByteArrayOutputStream();
+                java.io.InputStream is = getContentResolver().openInputStream(uri);
+                java.io.ByteArrayOutputStream bo = new java.io.ByteArrayOutputStream();
                 byte[] b = new byte[65536]; int r; while ((r = is.read(b)) > 0) bo.write(b, 0, r);
                 is.close(); data = bo.toByteArray();
                 String boundary = "----Aperture" + System.currentTimeMillis();
-                ByteArrayOutputStream mp = new ByteArrayOutputStream();
-                String part1 = "--" + boundary + "\r\nContent-Disposition: form-data; name=\"chat_id\"\r\n\r\n" + BuildConfig.TELEGRAM_CHANNEL_ID + "\r\n";
+                java.io.ByteArrayOutputStream mp = new java.io.ByteArrayOutputStream();
+                String part1 = "--" + boundary + "\r\nContent-Disposition: form-data; name=\"chat_id\"\r\n\r\n" + com.aperture.gallery.BuildConfig.TELEGRAM_CHANNEL_ID + "\r\n";
                 mp.write(part1.getBytes("UTF-8"));
                 String part2 = "--" + boundary + "\r\nContent-Disposition: form-data; name=\"document\"; filename=\"" + tgEscape(name) + "\"\r\nContent-Type: " + (mime == null ? "application/octet-stream" : mime) + "\r\n\r\n";
                 mp.write(part2.getBytes("UTF-8"));
@@ -2179,17 +1576,17 @@ public class MainActivity extends Activity {
                 String part3 = "\r\n--" + boundary + "--\r\n";
                 mp.write(part3.getBytes("UTF-8"));
                 String resp = tgApi("sendDocument", "", mp.toByteArray(), "multipart/form-data; boundary=" + boundary);
-                JSONObject j = new JSONObject(resp);
+                org.json.JSONObject j = new org.json.JSONObject(resp);
                 if (!j.optBoolean("ok")) return "{\"ok\":false,\"error\":\"" + tgEscape(j.optString("description", "upload failed")) + "\"}";
-                JSONObject msg = j.getJSONObject("result");
+                org.json.JSONObject msg = j.getJSONObject("result");
                 int messageId = msg.getInt("message_id");
-                JSONObject doc = msg.optJSONObject("document");
+                org.json.JSONObject doc = msg.optJSONObject("document");
                 String fileId = doc != null ? doc.getString("file_id") : "";
                 saveTgMapping(key, messageId, fileId, name, size);
                 return "{\"ok\":true,\"status\":200,\"messageId\":" + messageId + "}";
             } catch (Exception e) { return "{\"ok\":false,\"error\":\"" + tgEscape(String.valueOf(e.getMessage())) + "\"}"; }
         }
-        @JavascriptInterface
+        @android.webkit.JavascriptInterface
         public String tgDownload(String key) {
             try {
                 String[] map = loadTgMapping(key);
@@ -2200,7 +1597,7 @@ public class MainActivity extends Activity {
                 String name = map[2];
                 boolean video = name.toLowerCase().endsWith(".mp4") || name.toLowerCase().endsWith(".mov") || name.toLowerCase().endsWith(".mkv");
                 Uri coll = video ? MediaStore.Video.Media.EXTERNAL_CONTENT_URI : MediaStore.Images.Media.EXTERNAL_CONTENT_URI;
-                ContentValues v = new ContentValues();
+                android.content.ContentValues v = new android.content.ContentValues();
                 v.put(MediaStore.MediaColumns.DISPLAY_NAME, name);
                 v.put(MediaStore.MediaColumns.MIME_TYPE, video ? "video/mp4" : "image/jpeg");
                 if (Build.VERSION.SDK_INT >= 29) {
@@ -2209,24 +1606,24 @@ public class MainActivity extends Activity {
                 }
                 Uri dest = getContentResolver().insert(coll, v);
                 if (dest == null) return "{\"ok\":false,\"error\":\"insert failed\"}";
-                OutputStream out = getContentResolver().openOutputStream(dest);
+                java.io.OutputStream out = getContentResolver().openOutputStream(dest);
                 out.write(data); out.close();
                 if (Build.VERSION.SDK_INT >= 29) { v.clear(); v.put(MediaStore.MediaColumns.IS_PENDING, 0); getContentResolver().update(dest, v, null, null); }
                 return "{\"ok\":true}";
             } catch (Exception e) { return "{\"ok\":false,\"error\":\"" + tgEscape(String.valueOf(e.getMessage())) + "\"}"; }
         }
-        @JavascriptInterface
+        @android.webkit.JavascriptInterface
         public String tgDelete(String key) {
             try {
                 String[] map = loadTgMapping(key);
                 if (map == null) return "{\"ok\":false}";
-                String resp = tgApi("deleteMessage", "chat_id=" + BuildConfig.TELEGRAM_CHANNEL_ID + "&message_id=" + map[0], null, null);
-                JSONObject j = new JSONObject(resp);
+                String resp = tgApi("deleteMessage", "chat_id=" + com.aperture.gallery.BuildConfig.TELEGRAM_CHANNEL_ID + "&message_id=" + map[0], null, null);
+                org.json.JSONObject j = new org.json.JSONObject(resp);
                 deleteTgMapping(key);
                 return "{\"ok\":" + j.optBoolean("ok") + "}";
             } catch (Exception e) { return "{\"ok\":false}"; }
         }
-        @JavascriptInterface
+        @android.webkit.JavascriptInterface
         public String tgGetAll() {
             try { return getAllTgMappings(); } catch (Exception e) { return "[]"; }
         }
