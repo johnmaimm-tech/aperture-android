@@ -5437,24 +5437,7 @@ window.uploadOne=window.apStrictUpload;
 window.uploadLocalKeys=window.apStrictUpload;
 })();
 </script>
-<!--AP43G-START--><script>
-(function(){
-if(window._apPhase43G)return;window._apPhase43G=true;
-var chip=document.createElement('button');chip.id='selToggle';document.body.appendChild(chip);
-function st(){
- var s=0;try{if(typeof S!=='undefined'&&S&&S.sel)s=S.sel.size;}catch(e){}
- var on=document.body.classList.contains('sel')&&s>0&&typeof S!=='undefined'&&S.tab!=='cloud';
- chip.style.display=on?'flex':'none';
- if(!on)return;
- var hidden=document.body.classList.contains('selbar-hidden');
- chip.textContent=hidden?(s+' selected'):'⌄';
- chip.title=hidden?'Show action bar':'Hide action bar (keep selection)';
-}
-chip.onclick=function(){document.body.classList.toggle('selbar-hidden');st();};
-setInterval(st,400);
-document.addEventListener('click',function(e){if(e.target&&e.target.closest&&e.target.closest('#selbar [data-act]')){setTimeout(function(){document.body.classList.remove('selbar-hidden');},50);}},true);
-})();
-</script><!--AP43G-END--><!--AP45-START--><style>
+<!--AP46-START--><style>
 #tgCloud{--tg1:#2AABEE;--tg2:#229ED9}
 #tgCloud svg{flex:0 0 auto}
 #tgCloud .tgcrumb svg{width:17px;height:17px}
@@ -5545,6 +5528,11 @@ body.tgsel main{padding-bottom:calc(170px + var(--sb))}
 #tgView .tvFile{display:flex;flex-direction:column;align-items:center;gap:12px;color:#eef1f7;padding:24px;text-align:center}
 #tgView .tvFile .fi{width:72px;height:72px;border-radius:20px;display:grid;place-items:center;color:#fff;background:linear-gradient(135deg,#2AABEE,#229ED9)}
 #tgView .tvFile .fi svg{width:34px;height:34px}
+
+#tgCloud .tgfolder{position:relative}
+#tgCloud .tgfdel{position:absolute;top:6px;right:6px;width:24px;height:24px;border-radius:8px;display:grid;place-items:center;background:rgba(6,8,14,.6);border:1px solid rgba(255,255,255,.2);color:#ff5d68;z-index:5;cursor:pointer}
+#tgCloud .tgfdel svg{width:13px;height:13px}
+#tgCloud .tgfdel:active{transform:scale(.9)}
 </style><script>
 (function(){
 if(window._apPhase45)return;window._apPhase45=true;
@@ -5598,7 +5586,7 @@ function render(){
  if(TG.folder)crumb+=' <small>/</small> '+esc(folderName(sec,TG.folder));
  h+='<div class="tgbar"><button class="tgbtn" id="tgBack">'+ic('back')+'Back</button><div class="tgcrumb">'+crumb+'</div><button class="tgbtn p" id="tgNewFolder">'+ic('plus')+'New subfolder</button></div>';
  var subs=foldersAt(sec,TG.folder);
- if(subs.length){h+='<div class="tgfolders">';subs.forEach(function(f){var n=filesAt(sec,f.id).length;h+='<button class="tgfolder" data-fid="'+f.id+'"><span class="fi">'+ic('folder')+'</span><span style="min-width:0"><b>'+esc(f.name)+'</b><small>'+n+' file'+(n===1?'':'s')+'</small></span></button>';});h+='</div>';}
+ if(subs.length){h+='<div class="tgfolders">';subs.forEach(function(f){var n=filesAt(sec,f.id).length;h+='<button class="tgfolder" data-fid="'+f.id+'"><span class="fi">'+ic('folder')+'</span><span style="min-width:0"><b>'+esc(f.name)+'</b><small>'+n+' file'+(n===1?'':'s')+'</small></span><span class="tgfdel" data-dfid="'+f.id+'">'+ic('close')+'</span></button>';});h+='</div>';}
  var files=filesAt(sec,TG.folder);
  if(!files.length&&!subs.length)h+='<div class="empty"><div class="big">'+ic('cloud')+'</div><b>Nothing here yet</b>Tap Sync to pull channel files, or upload. Long-press a file to select.</div>';
  else if(files.length){h+='<div class="grid">';files.forEach(function(it){h+=tile(it);});h+='</div>';}
@@ -5606,7 +5594,22 @@ function render(){
  $('tgBack').onclick=function(){if(TG.folder){var f=TG.folders[sec].find(function(x){return x.id===TG.folder;});TG.folder=f?f.parent:null;}else{TG.section=null;TG.sel.clear();}render();};
  $('tgNewFolder').onclick=function(){newFolderModal(sec,TG.folder);};
  body.querySelectorAll('[data-fid]').forEach(function(b){b.onclick=function(){TG.folder=b.dataset.fid;TG.sel.clear();render();};});
+ body.querySelectorAll('[data-dfid]').forEach(function(b){b.onclick=function(e){e.stopPropagation();deleteFolder(b.dataset.dfid);};});
  wireTiles();updateSelUI();
+}
+function deleteFolder(fid){
+ var sec=TG.section;
+ var f=TG.folders[sec].find(function(x){return x.id===fid;});
+ if(!f)return;
+ var ids={};
+ (function collect(id){ids[id]=1;TG.folders[sec].forEach(function(x){if(x.parent===id)collect(x.id);});})(fid);
+ var n=0;TG.items.forEach(function(it){if(ids[TG.assign[sec][it.key]])n++;});
+ var dest=f.parent?('"'+folderName(sec,f.parent)+'"'):('"'+secName(sec)+' root"');
+ if(!confirm('Delete folder "'+f.name+'"'+(n?(' and move its '+n+' file(s) to '+dest):'')+'?'))return;
+ Object.keys(TG.assign[sec]).forEach(function(k){if(ids[TG.assign[sec][k]]){if(f.parent)TG.assign[sec][k]=f.parent;else delete TG.assign[sec][k];}});
+ TG.folders[sec]=TG.folders[sec].filter(function(x){return !ids[x.id];});
+ if(ids[TG.folder])TG.folder=f.parent||null;
+ TG.sel.clear();saveF();render();toast('Folder deleted');
 }
 function wireTiles(){
  var body=$('body');
@@ -5801,4 +5804,34 @@ window.cloudTab=function(){
 var _tgSig='';
 setInterval(function(){if(typeof S!=='undefined'&&S.tab==='cloud'&&tgActive()){loadData();var s=TG.items.map(function(x){return x.key+':'+x.section;}).join('|');if(s!==_tgSig){_tgSig=s;if(!document.querySelector('#sheet.on')&&!document.querySelector('#tgView.on'))render();updateSelUI();}}},8000);
 })();
-</script><!--AP45-END-->
+</script><!--AP46-END--><!--AP46G-START--><style>
+body.selbar-hidden #selbar{display:none!important}
+body.sel main{padding-bottom:calc(160px + var(--sb))}
+#selToggle{position:fixed;right:12px;bottom:calc(126px + var(--sb));z-index:47;min-width:44px;height:44px;padding:0 14px;border-radius:999px;display:none;align-items:center;justify-content:center;background:linear-gradient(135deg,var(--acc),var(--acc2));color:#fff;font-weight:800;font-size:13px;border:0;box-shadow:0 6px 18px rgba(0,0,0,.3);cursor:pointer}
+#selbar .selHide{flex:0 0 auto;width:40px;height:40px;min-width:40px;min-height:40px;padding:0;border-radius:999px;display:grid;place-items:center;color:var(--dim);background:none;border:0;box-shadow:none}
+#selbar .selHide svg{width:18px;height:18px}
+</style><script>
+(function(){
+if(window._apPhase46G)return;window._apPhase46G=true;
+var chip=document.createElement('button');chip.id='selToggle';document.body.appendChild(chip);
+function selCount(){try{if(typeof S!=='undefined'&&S&&S.sel)return S.sel.size;}catch(e){}return 0;}
+function st(){
+ var s=selCount();
+ var on=document.body.classList.contains('sel')&&s>0&&typeof S!=='undefined'&&S.tab!=='cloud';
+ if(!on){document.body.classList.remove('selbar-hidden');chip.style.display='none';return;}
+ var hidden=document.body.classList.contains('selbar-hidden');
+ chip.style.display='flex';
+ chip.textContent=hidden?(s+' selected'):'⌄';
+ chip.title=hidden?'Show action bar':'Hide action bar (keep selection)';
+ var bar=document.getElementById('selbar');
+ if(bar&&!hidden&&!bar.querySelector('.selHide')){
+  var hb=document.createElement('button');hb.type='button';hb.className='selHide';hb.title='Hide bar (keep selection)';
+  hb.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg>';
+  hb.onclick=function(e){e.stopPropagation();e.preventDefault();document.body.classList.add('selbar-hidden');st();};
+  bar.appendChild(hb);
+ }
+}
+chip.onclick=function(){document.body.classList.remove('selbar-hidden');st();};
+setInterval(st,300);
+})();
+</script><!--AP46G-END-->
