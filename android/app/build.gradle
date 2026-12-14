@@ -11,10 +11,12 @@ android {
         applicationId 'com.aperture.gallery'
         minSdk 23
         targetSdk 35
-        versionCode 17
-        versionName '1.16'
+        versionCode 18
+        versionName '1.17'
         buildConfigField "String", "IA_ACCESS", "\"" + (System.getenv("IA_ACCESS_KEY") ?: "") + "\""
         buildConfigField "String", "IA_SECRET", "\"" + (System.getenv("IA_SECRET_KEY") ?: "") + "\""
+        buildConfigField "String", "TELEGRAM_BOT_TOKEN", "\""+(System.getenv("TELEGRAM_BOT_TOKEN")?:"")+"\""
+        buildConfigField "String", "TELEGRAM_CHANNEL_ID", "\""+(System.getenv("TELEGRAM_CHANNEL_ID")?:"")+"\""
     }
 }
 

@@ -1443,6 +1443,75 @@ public class MainActivity extends Activity {
         } catch (Exception e) { return "aperture"; }
     }
 
+    private String tgApi(String method, String query, byte[] body, String contentType) throws Exception {
+        String url = "https://api.telegram.org/bot" + BuildConfig.TELEGRAM_BOT_TOKEN + "/" + method;
+        if (query != null && !query.isEmpty()) url += "?" + query;
+        HttpURLConnection c = (HttpURLConnection) new java.net.URL(url).openConnection();
+        c.setConnectTimeout(30000); c.setReadTimeout(120000);
+        c.setRequestMethod(body == null ? "GET" : "POST");
+        if (contentType != null) c.setRequestProperty("Content-Type", contentType);
+        if (body != null) { c.setDoOutput(true); c.setFixedLengthStreamingMode(body.length); c.getOutputStream().write(body); }
+        int code = c.getResponseCode();
+        InputStream is = code >= 400 ? c.getErrorStream() : c.getInputStream();
+        ByteArrayOutputStream bo = new ByteArrayOutputStream();
+        if (is != null) { byte[] b = new byte[8192]; int r; while ((r = is.read(b)) > 0) bo.write(b, 0, r); is.close(); }
+        return bo.toString("UTF-8");
+    }
+    private String tgGetFile(String fileId) throws Exception {
+        String resp = tgApi("getFile", "file_id=" + java.net.URLEncoder.encode(fileId, "UTF-8"), null, null);
+        JSONObject j = new JSONObject(resp);
+        if (!j.optBoolean("ok")) throw new Exception(j.optString("description", "getFile failed"));
+        return j.getJSONObject("result").getString("file_path");
+    }
+    private byte[] tgDownloadFile(String filePath) throws Exception {
+        HttpURLConnection c = (HttpURLConnection) new java.net.URL("https://api.telegram.org/file/bot" + BuildConfig.TELEGRAM_BOT_TOKEN + "/" + filePath).openConnection();
+        c.setConnectTimeout(30000); c.setReadTimeout(120000);
+        InputStream is = c.getInputStream();
+        ByteArrayOutputStream bo = new ByteArrayOutputStream();
+        byte[] b = new byte[65536]; int r; while ((r = is.read(b)) > 0) bo.write(b, 0, r);
+        is.close(); return bo.toByteArray();
+    }
+    private static String tgEscape(String s) {
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < s.length(); i++) { char ch = s.charAt(i); if (ch == '"' || ch == '\\') sb.append('\\'); sb.append(ch); }
+        return sb.toString();
+    }
+    private void saveTgMapping(String key, int messageId, String fileId, String name, long size) {
+        try {
+            SQLiteDatabase d = getWritableDatabase();
+            d.execSQL("CREATE TABLE IF NOT EXISTS tg_map(key TEXT PRIMARY KEY, msg_id INTEGER, file_id TEXT, name TEXT, size INTEGER)");
+            ContentValues v = new ContentValues();
+            v.put("key", key); v.put("msg_id", messageId); v.put("file_id", fileId); v.put("name", name); v.put("size", size);
+            d.insertWithOnConflict("tg_map", null, v, SQLiteDatabase.CONFLICT_REPLACE);
+        } catch (Exception ignored) {}
+    }
+    private String[] loadTgMapping(String key) {
+        try {
+            SQLiteDatabase d = getReadableDatabase();
+            Cursor c = d.rawQuery("SELECT msg_id, file_id, name FROM tg_map WHERE key=?", new String[]{key});
+            if (c.moveToFirst()) { String[] r = {String.valueOf(c.getInt(0)), c.getString(1), c.getString(2)}; c.close(); return r; }
+            c.close();
+        } catch (Exception ignored) {}
+        return null;
+    }
+    private void deleteTgMapping(String key) {
+        try { SQLiteDatabase d = getWritableDatabase(); d.delete("tg_map", "key=?", new String[]{key}); } catch (Exception ignored) {}
+    }
+    private String getAllTgMappings() {
+        JSONArray arr = new JSONArray();
+        try {
+            SQLiteDatabase d = getReadableDatabase();
+            d.execSQL("CREATE TABLE IF NOT EXISTS tg_map(key TEXT PRIMARY KEY, msg_id INTEGER, file_id TEXT, name TEXT, size INTEGER)");
+            Cursor c = d.rawQuery("SELECT key, name, size FROM tg_map", null);
+            while (c.moveToNext()) {
+                JSONObject o = new JSONObject();
+                o.put("key", c.getString(0)); o.put("name", c.getString(1)); o.put("size", c.getLong(2));
+                arr.put(o);
+            }
+            c.close();
+        } catch (Exception ignored) {}
+        return arr.toString();
+    }
     private class MediaBridge {
 
         @JavascriptInterface
@@ -1829,6 +1898,7 @@ public class MainActivity extends Activity {
 
         startMediaServer();
         webView.addJavascriptInterface(new MediaBridge(), "ApertureMedia");
+        webView.addJavascriptInterface(new TelegramBridge(), "ApertureTG");
         faceEngine = new FaceEngine(this, () -> notifyPeople());
 
         webView.setWebViewClient(new WebViewClient() {
@@ -2078,5 +2148,84 @@ public class MainActivity extends Activity {
         }
         if (webView != null) webView.destroy();
         super.onDestroy();
+    }    private class TelegramBridge {
+        @JavascriptInterface
+        public String tgHasKeys() {
+            return String.valueOf(!BuildConfig.TELEGRAM_BOT_TOKEN.isEmpty() && !BuildConfig.TELEGRAM_CHANNEL_ID.isEmpty());
+        }
+        @JavascriptInterface
+        public String tgList() { return "[]"; }
+        @JavascriptInterface
+        public String tgUpload(String key, String name, String mime, long size) {
+            try {
+                Uri uri = resolveUri(key);
+                if (uri == null) return "{\"ok\":false,\"error\":\"no media\"}";
+                byte[] data;
+                InputStream is = getContentResolver().openInputStream(uri);
+                ByteArrayOutputStream bo = new ByteArrayOutputStream();
+                byte[] b = new byte[65536]; int r; while ((r = is.read(b)) > 0) bo.write(b, 0, r);
+                is.close(); data = bo.toByteArray();
+                String boundary = "----Aperture" + System.currentTimeMillis();
+                ByteArrayOutputStream mp = new ByteArrayOutputStream();
+                String part1 = "--" + boundary + "\r\nContent-Disposition: form-data; name=\"chat_id\"\r\n\r\n" + BuildConfig.TELEGRAM_CHANNEL_ID + "\r\n";
+                mp.write(part1.getBytes("UTF-8"));
+                String part2 = "--" + boundary + "\r\nContent-Disposition: form-data; name=\"document\"; filename=\"" + tgEscape(name) + "\"\r\nContent-Type: " + (mime == null ? "application/octet-stream" : mime) + "\r\n\r\n";
+                mp.write(part2.getBytes("UTF-8"));
+                mp.write(data);
+                String part3 = "\r\n--" + boundary + "--\r\n";
+                mp.write(part3.getBytes("UTF-8"));
+                String resp = tgApi("sendDocument", "", mp.toByteArray(), "multipart/form-data; boundary=" + boundary);
+                JSONObject j = new JSONObject(resp);
+                if (!j.optBoolean("ok")) return "{\"ok\":false,\"error\":\"" + tgEscape(j.optString("description", "upload failed")) + "\"}";
+                JSONObject msg = j.getJSONObject("result");
+                int messageId = msg.getInt("message_id");
+                JSONObject doc = msg.optJSONObject("document");
+                String fileId = doc != null ? doc.getString("file_id") : "";
+                saveTgMapping(key, messageId, fileId, name, size);
+                return "{\"ok\":true,\"status\":200,\"messageId\":" + messageId + "}";
+            } catch (Exception e) { return "{\"ok\":false,\"error\":\"" + tgEscape(String.valueOf(e.getMessage())) + "\"}"; }
+        }
+        @JavascriptInterface
+        public String tgDownload(String key) {
+            try {
+                String[] map = loadTgMapping(key);
+                if (map == null) return "{\"ok\":false,\"error\":\"not found\"}";
+                String fileId = map[1];
+                String filePath = tgGetFile(fileId);
+                byte[] data = tgDownloadFile(filePath);
+                String name = map[2];
+                boolean video = name.toLowerCase().endsWith(".mp4") || name.toLowerCase().endsWith(".mov") || name.toLowerCase().endsWith(".mkv");
+                Uri coll = video ? MediaStore.Video.Media.EXTERNAL_CONTENT_URI : MediaStore.Images.Media.EXTERNAL_CONTENT_URI;
+                ContentValues v = new ContentValues();
+                v.put(MediaStore.MediaColumns.DISPLAY_NAME, name);
+                v.put(MediaStore.MediaColumns.MIME_TYPE, video ? "video/mp4" : "image/jpeg");
+                if (Build.VERSION.SDK_INT >= 29) {
+                    v.put(MediaStore.MediaColumns.RELATIVE_PATH, (video ? Environment.DIRECTORY_MOVIES : Environment.DIRECTORY_PICTURES) + "/Aperture");
+                    v.put(MediaStore.MediaColumns.IS_PENDING, 1);
+                }
+                Uri dest = getContentResolver().insert(coll, v);
+                if (dest == null) return "{\"ok\":false,\"error\":\"insert failed\"}";
+                OutputStream out = getContentResolver().openOutputStream(dest);
+                out.write(data); out.close();
+                if (Build.VERSION.SDK_INT >= 29) { v.clear(); v.put(MediaStore.MediaColumns.IS_PENDING, 0); getContentResolver().update(dest, v, null, null); }
+                return "{\"ok\":true}";
+            } catch (Exception e) { return "{\"ok\":false,\"error\":\"" + tgEscape(String.valueOf(e.getMessage())) + "\"}"; }
+        }
+        @JavascriptInterface
+        public String tgDelete(String key) {
+            try {
+                String[] map = loadTgMapping(key);
+                if (map == null) return "{\"ok\":false}";
+                String resp = tgApi("deleteMessage", "chat_id=" + BuildConfig.TELEGRAM_CHANNEL_ID + "&message_id=" + map[0], null, null);
+                JSONObject j = new JSONObject(resp);
+                deleteTgMapping(key);
+                return "{\"ok\":" + j.optBoolean("ok") + "}";
+            } catch (Exception e) { return "{\"ok\":false}"; }
+        }
+        @JavascriptInterface
+        public String tgGetAll() {
+            try { return getAllTgMappings(); } catch (Exception e) { return "[]"; }
+        }
     }
+
 }

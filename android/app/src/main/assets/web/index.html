@@ -5361,4 +5361,64 @@ window.addEventListener('scroll',hit,{passive:true});
 document.addEventListener('touchmove',hit,{passive:true});
 })();
 </script>
+<script>
+(function(){
+if(window._apPhase38)return;window._apPhase38=true;
+var _origCloudTab=window.cloudTab;
+window.cloudTab=function(){
+ if(window.ApertureTG&&window.ApertureTG.tgHasKeys&&window.ApertureTG.tgHasKeys()==='true'){
+  var items=[];
+  try{items=JSON.parse(window.ApertureTG.tgGetAll()||'[]')}catch(e){}
+  var h='<div class="h"><b>Telegram Cloud</b><span class="ln"></span><span class="ct">'+items.length+' items</span></div>';
+  if(!items.length)h+='<div class="empty">No files in Telegram cloud yet.</div>';
+  else{
+   h+='<div class="grid">';
+   items.forEach(function(it,i){
+    h+='<button class="t" data-tg="'+i+'" data-key="'+it.key+'"><img src="https://aperture.local/thumb/'+it.key+'" alt=""><div class="cap">'+esc(it.name)+'<small>'+kb(it.size||0)+'</small></div></button>';
+   });
+   h+='</div>';
+  }
+  $('head').innerHTML=h;
+  $$('#head [data-tg]').forEach(function(b){
+   b.onclick=function(){
+    var key=b.getAttribute('data-key');
+    sheet('<h3>'+esc(key)+'</h3><div class="sheetbtns"><button id="tgDl">Download</button><button id="tgDel">Delete from cloud</button><button id="tgX">Cancel</button></div>');
+    $('tgDl').onclick=function(){closeSheet();toast('Downloading...');try{var r=JSON.parse(window.ApertureTG.tgDownload(key)||'{}');if(r.ok)toast('Downloaded');else toast('Failed: '+(r.error||'unknown'),'bad')}catch(e){toast('Failed','bad')}};
+    $('tgDel').onclick=function(){if(!confirm('Delete from Telegram cloud?'))return;closeSheet();try{var r=JSON.parse(window.ApertureTG.tgDelete(key)||'{}');if(r.ok){toast('Deleted');cloudTab()}else toast('Failed','bad')}catch(e){toast('Failed','bad')}};
+    $('tgX').onclick=closeSheet;
+   };
+  });
+ }else{
+  if(_origCloudTab)_origCloudTab();
+ }
+};
+var _origUpload=window.uploadSelectedCloud;
+window.uploadSelectedCloud=function(ids){
+ if(window.ApertureTG&&window.ApertureTG.tgHasKeys&&window.ApertureTG.tgHasKeys()==='true'){
+  ids=ids||[];
+  if(!ids.length&&S.sel)ids=[...S.sel];
+  if(!ids.length){toast('Select files first','warn');return}
+  var items=ids.map(function(id){return (S.items||[]).find(function(x){return x.id==id})}).filter(Boolean);
+  if(!items.length){toast('No items','warn');return}
+  prog.start(items.length,'Uploading to Telegram');
+  var ok=0,fail=0;
+  function step(i){
+   if(i>=items.length){prog.done(ok+' uploaded, '+fail+' failed');if(fail)toast(ok+' uploaded, '+fail+' failed','bad');else toast('Uploaded to Telegram');cloudTab();return}
+   var it=items[i];prog.item(it.name);
+   setTimeout(function(){
+    try{
+     var r=JSON.parse(window.ApertureTG.tgUpload(it.id,it.name,it.mime||'application/octet-stream',it.size||0)||'{}');
+     if(r.ok){ok++;prog.ok()}else{fail++;prog.fail(it.name,r.error||'failed')}
+    }catch(e){fail++;prog.fail(it.name,String(e))}
+    step(i+1);
+   },50);
+  }
+  step(0);
+ }else{
+  if(_origUpload)_origUpload(ids);
+ }
+};
+})();
+</script>
+
 </body></html>
