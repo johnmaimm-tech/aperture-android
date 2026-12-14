@@ -1475,12 +1475,15 @@ public class MainActivity extends Activity {
     private String getAllTgMappings() {
         org.json.JSONArray arr = new org.json.JSONArray();
         try {
+            ensureTgSchema();
             android.database.sqlite.SQLiteDatabase d = getTgDb();
-            d.execSQL("CREATE TABLE IF NOT EXISTS tg_map(key TEXT PRIMARY KEY, msg_id INTEGER, file_id TEXT, name TEXT, size INTEGER)");
-            android.database.Cursor c = d.rawQuery("SELECT key, name, size FROM tg_map", null);
+            android.database.Cursor c = d.rawQuery("SELECT key,name,size,mime,kind,ts FROM tg_map ORDER BY ts DESC", null);
             while (c.moveToNext()) {
                 org.json.JSONObject o = new org.json.JSONObject();
                 o.put("key", c.getString(0)); o.put("name", c.getString(1)); o.put("size", c.getLong(2));
+                o.put("mime", c.isNull(3) ? "" : c.getString(3));
+                o.put("kind", c.isNull(4) ? "" : c.getString(4));
+                o.put("ts", c.getLong(5));
                 arr.put(o);
             }
             c.close();
@@ -1525,6 +1528,109 @@ public class MainActivity extends Activity {
         return sb.toString();
     }
 
+    private void ensureTgSchema() {
+        try {
+            android.database.sqlite.SQLiteDatabase d = getTgDb();
+            d.execSQL("CREATE TABLE IF NOT EXISTS tg_map(key TEXT PRIMARY KEY, msg_id INTEGER, file_id TEXT, name TEXT, size INTEGER)");
+            d.execSQL("CREATE TABLE IF NOT EXISTS tg_meta(k TEXT PRIMARY KEY, v TEXT)");
+            String[] cols = {"mime TEXT","kind TEXT","ts INTEGER","uniq TEXT","src TEXT","thumb TEXT"};
+            for (String c : cols) { try { d.execSQL("ALTER TABLE tg_map ADD COLUMN " + c); } catch (Exception ignored) {} }
+        } catch (Exception ignored) {}
+    }
+    private static String kindOf(String mime) {
+        if (mime == null) return "file";
+        if (mime.startsWith("video")) return "video";
+        if (mime.startsWith("image")) return "image";
+        if (mime.startsWith("audio")) return "audio";
+        return "file";
+    }
+    private void saveTgMappingFull(String key, long msgId, String fileId, String name, long size, String mime, String kind, long ts, String src, String thumb) {
+        try {
+            ensureTgSchema();
+            android.database.sqlite.SQLiteDatabase d = getTgDb();
+            android.content.ContentValues v = new android.content.ContentValues();
+            v.put("key", key); v.put("msg_id", msgId); v.put("file_id", fileId); v.put("name", name); v.put("size", size);
+            v.put("mime", mime); v.put("kind", kind); v.put("ts", ts); v.put("src", src); v.put("thumb", thumb);
+            d.insertWithOnConflict("tg_map", null, v, android.database.sqlite.SQLiteDatabase.CONFLICT_REPLACE);
+        } catch (Exception ignored) {}
+    }
+    private org.json.JSONObject loadTgRow(String key) {
+        try {
+            ensureTgSchema();
+            android.database.sqlite.SQLiteDatabase d = getTgDb();
+            android.database.Cursor c = d.rawQuery("SELECT msg_id,file_id,name,size,mime,kind,ts,thumb FROM tg_map WHERE key=?", new String[]{key});
+            if (c.moveToFirst()) {
+                org.json.JSONObject o = new org.json.JSONObject();
+                o.put("msg", c.getLong(0)); o.put("file", c.getString(1)); o.put("name", c.getString(2));
+                o.put("size", c.getLong(3)); o.put("mime", c.isNull(4) ? "application/octet-stream" : c.getString(4));
+                o.put("kind", c.isNull(5) ? "file" : c.getString(5)); o.put("ts", c.getLong(6));
+                o.put("thumb", c.isNull(7) ? "" : c.getString(7));
+                c.close(); return o;
+            }
+            c.close();
+        } catch (Exception ignored) {}
+        return null;
+    }
+    private File tgCacheDir(String sub) { File f = new File(getCacheDir(), sub); f.mkdirs(); return f; }
+    private File tgFetch(String fileId, File dest) throws Exception {
+        String path = tgGetFile(fileId);
+        byte[] data = tgDownloadFile(path);
+        java.io.FileOutputStream out = new java.io.FileOutputStream(dest);
+        out.write(data); out.close();
+        return dest;
+    }
+    private WebResourceResponse tgThumbResponse(String key) {
+        try {
+            org.json.JSONObject row = loadTgRow(key);
+            if (row == null) return notFound();
+            File f = new File(tgCacheDir("tgthumb"), key + ".jpg");
+            if (!f.exists() || f.length() == 0) {
+                String tid = row.optString("thumb", "");
+                String kind = row.optString("kind", "file");
+                String fid = (tid != null && !tid.isEmpty()) ? tid : row.optString("file", "");
+                if (kind.equals("image") || (tid != null && !tid.isEmpty())) tgFetch(fid, f); else return notFound();
+            }
+            Map<String,String> h = new HashMap<>(); h.put("Cache-Control","private, max-age=86400");
+            return new WebResourceResponse("image/jpeg", null, 200, "OK", h, new FileInputStream(f));
+        } catch (Exception e) { return notFound(); }
+    }
+    private WebResourceResponse tgMediaResponse(String key, WebResourceRequest req) {
+        try {
+            org.json.JSONObject row = loadTgRow(key);
+            if (row == null) return notFound();
+            String name = row.optString("name", "file");
+            File f = new File(tgCacheDir("tgmedia"), key + "_" + name.replaceAll("[^A-Za-z0-9._-]", "_"));
+            if (!f.exists() || f.length() == 0) tgFetch(row.optString("file", ""), f);
+            String mime = row.optString("mime", "application/octet-stream");
+            final long len = f.length();
+            String range = null;
+            try { if (req != null && req.getRequestHeaders() != null) range = req.getRequestHeaders().get("Range"); } catch (Exception ignored) {}
+            Map<String,String> h = new HashMap<>();
+            h.put("Accept-Ranges", "bytes"); h.put("Cache-Control", "private, max-age=86400");
+            if (range != null && range.startsWith("bytes=")) {
+                String[] parts = range.substring(6).split("-");
+                long start = 0, end = len - 1;
+                try { if (!parts[0].isEmpty()) start = Long.parseLong(parts[0]); } catch (Exception ignored) {}
+                try { if (parts.length > 1 && !parts[1].isEmpty()) end = Long.parseLong(parts[1]); } catch (Exception ignored) {}
+                if (start > end || start >= len) { start = 0; end = len - 1; }
+                final long count = end - start + 1;
+                final java.io.RandomAccessFile raf = new java.io.RandomAccessFile(f, "r");
+                raf.seek(start);
+                InputStream limited = new InputStream() {
+                    long remaining = count;
+                    public int read() throws java.io.IOException { if (remaining <= 0) return -1; int b = raf.read(); if (b >= 0) remaining--; return b; }
+                    public int read(byte[] b, int off, int l) throws java.io.IOException { if (remaining <= 0) return -1; int n = raf.read(b, off, (int) Math.min(l, remaining)); if (n > 0) remaining -= n; return n; }
+                    public void close() throws java.io.IOException { raf.close(); }
+                };
+                h.put("Content-Range", "bytes " + start + "-" + end + "/" + len);
+                h.put("Content-Length", String.valueOf(count));
+                return new WebResourceResponse(mime, null, 206, "Partial Content", h, limited);
+            }
+            h.put("Content-Length", String.valueOf(len));
+            return new WebResourceResponse(mime, null, 200, "OK", h, new FileInputStream(f));
+        } catch (Exception e) { return notFound(); }
+    }
+
     private class TelegramBridge {
         @android.webkit.JavascriptInterface
         public String tgHasKeys() {
@@ -1558,28 +1664,38 @@ public class MainActivity extends Activity {
                 int messageId = msg.getInt("message_id");
                 org.json.JSONObject doc = msg.optJSONObject("document");
                 String fileId = doc != null ? doc.getString("file_id") : "";
-                saveTgMapping(key, messageId, fileId, name, size);
+                saveTgMappingFull(key, messageId, fileId, name, size, mime, kindOf(mime), System.currentTimeMillis() / 1000, "app", null);
                 return "{\"ok\":true,\"status\":200,\"messageId\":" + messageId + "}";
             } catch (Exception e) { return "{\"ok\":false,\"error\":\"" + tgEscape(String.valueOf(e.getMessage())) + "\"}"; }
         }
         @android.webkit.JavascriptInterface
         public String tgDownload(String key) {
             try {
-                String[] map = loadTgMapping(key);
-                if (map == null) return "{\"ok\":false,\"error\":\"not found\"}";
-                String fileId = map[1];
-                String filePath = tgGetFile(fileId);
+                org.json.JSONObject row = loadTgRow(key);
+                if (row == null) return "{\"ok\":false,\"error\":\"not found\"}";
+                String filePath = tgGetFile(row.optString("file"));
                 byte[] data = tgDownloadFile(filePath);
-                String name = map[2];
-                boolean video = name.toLowerCase().endsWith(".mp4") || name.toLowerCase().endsWith(".mov") || name.toLowerCase().endsWith(".mkv");
-                Uri coll = video ? MediaStore.Video.Media.EXTERNAL_CONTENT_URI : MediaStore.Images.Media.EXTERNAL_CONTENT_URI;
+                String name = row.optString("name", "file");
+                String mime = row.optString("mime", "application/octet-stream");
+                String kind = row.optString("kind", "file");
+                if (kind.equals("file")) kind = kindOf(mime);
+                if (Build.VERSION.SDK_INT < 29 && !kind.equals("image") && !kind.equals("video")) {
+                    File dir = new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "Aperture");
+                    dir.mkdirs();
+                    File outF = new File(dir, name);
+                    java.io.FileOutputStream fo = new java.io.FileOutputStream(outF);
+                    fo.write(data); fo.close();
+                    sendBroadcast(new Intent(Intent.ACTION_MEDIA_SCANNER_SCAN_FILE, Uri.fromFile(outF)));
+                    return "{\"ok\":true}";
+                }
+                Uri coll; String rel;
+                if (kind.equals("video")) { coll = MediaStore.Video.Media.EXTERNAL_CONTENT_URI; rel = Environment.DIRECTORY_MOVIES + "/Aperture"; }
+                else if (kind.equals("image")) { coll = MediaStore.Images.Media.EXTERNAL_CONTENT_URI; rel = Environment.DIRECTORY_PICTURES + "/Aperture"; }
+                else { coll = MediaStore.Downloads.EXTERNAL_CONTENT_URI; rel = Environment.DIRECTORY_DOWNLOADS + "/Aperture"; }
                 android.content.ContentValues v = new android.content.ContentValues();
                 v.put(MediaStore.MediaColumns.DISPLAY_NAME, name);
-                v.put(MediaStore.MediaColumns.MIME_TYPE, video ? "video/mp4" : "image/jpeg");
-                if (Build.VERSION.SDK_INT >= 29) {
-                    v.put(MediaStore.MediaColumns.RELATIVE_PATH, (video ? Environment.DIRECTORY_MOVIES : Environment.DIRECTORY_PICTURES) + "/Aperture");
-                    v.put(MediaStore.MediaColumns.IS_PENDING, 1);
-                }
+                v.put(MediaStore.MediaColumns.MIME_TYPE, mime);
+                if (Build.VERSION.SDK_INT >= 29) { v.put(MediaStore.MediaColumns.RELATIVE_PATH, rel); v.put(MediaStore.MediaColumns.IS_PENDING, 1); }
                 Uri dest = getContentResolver().insert(coll, v);
                 if (dest == null) return "{\"ok\":false,\"error\":\"insert failed\"}";
                 java.io.OutputStream out = getContentResolver().openOutputStream(dest);
@@ -1602,6 +1718,55 @@ public class MainActivity extends Activity {
         @android.webkit.JavascriptInterface
         public String tgGetAll() {
             try { return getAllTgMappings(); } catch (Exception e) { return "[]"; }
+        }
+        @android.webkit.JavascriptInterface
+        public String tgSync() {
+            try {
+                ensureTgSchema();
+                android.database.sqlite.SQLiteDatabase d = getTgDb();
+                long offset = 0;
+                android.database.Cursor oc = d.rawQuery("SELECT v FROM tg_meta WHERE k='offset'", null);
+                if (oc.moveToFirst()) { try { offset = Long.parseLong(oc.getString(0)); } catch (Exception ignored) {} }
+                oc.close();
+                int added = 0;
+                for (int round = 0; round < 6; round++) {
+                    String resp = tgApi("getUpdates", "timeout=0&limit=100&offset=" + offset, null, null);
+                    org.json.JSONObject j = new org.json.JSONObject(resp);
+                    if (!j.optBoolean("ok")) break;
+                    org.json.JSONArray arr = j.optJSONArray("result");
+                    if (arr == null || arr.length() == 0) break;
+                    for (int i = 0; i < arr.length(); i++) {
+                        org.json.JSONObject up = arr.getJSONObject(i);
+                        offset = up.optLong("update_id") + 1;
+                        org.json.JSONObject msg = up.optJSONObject("channel_post");
+                        if (msg == null) msg = up.optJSONObject("message");
+                        if (msg == null) continue;
+                        org.json.JSONObject chat = msg.optJSONObject("chat");
+                        if (chat == null) continue;
+                        if (!String.valueOf(chat.optLong("id")).equals(com.aperture.gallery.BuildConfig.TELEGRAM_CHANNEL_ID)) continue;
+                        long msgId = msg.optLong("message_id");
+                        long date = msg.optLong("date");
+                        String fileId = null, name = null, mime = null, thumb = null; long size = 0;
+                        org.json.JSONObject doc = msg.optJSONObject("document");
+                        org.json.JSONObject vid = msg.optJSONObject("video");
+                        org.json.JSONArray ph = msg.optJSONArray("photo");
+                        org.json.JSONObject aud = msg.optJSONObject("audio");
+                        if (doc != null) { fileId = doc.optString("file_id"); name = doc.optString("file_name", "file"); mime = doc.optString("mime_type", "application/octet-stream"); size = doc.optLong("file_size"); org.json.JSONObject th = doc.optJSONObject("thumbnail"); if (th != null) thumb = th.optString("file_id"); }
+                        else if (vid != null) { fileId = vid.optString("file_id"); name = vid.optString("file_name", "video.mp4"); mime = vid.optString("mime_type", "video/mp4"); size = vid.optLong("file_size"); org.json.JSONObject th = vid.optJSONObject("thumbnail"); if (th != null) thumb = th.optString("file_id"); }
+                        else if (ph != null && ph.length() > 0) { org.json.JSONObject big = ph.getJSONObject(ph.length() - 1); fileId = big.optString("file_id"); name = "photo_" + msgId + ".jpg"; mime = "image/jpeg"; size = big.optLong("file_size"); thumb = ph.getJSONObject(Math.min(1, ph.length() - 1)).optString("file_id"); }
+                        else if (aud != null) { fileId = aud.optString("file_id"); name = aud.optString("file_name", "audio.mp3"); mime = aud.optString("mime_type", "audio/mpeg"); size = aud.optLong("file_size"); }
+                        else continue;
+                        if (fileId == null || fileId.isEmpty()) continue;
+                        saveTgMappingFull("tg_" + msgId, msgId, fileId, name, size, mime, kindOf(mime), date, "channel", thumb);
+                        added++;
+                    }
+                    if (arr.length() < 100) break;
+                }
+                android.content.ContentValues ov = new android.content.ContentValues();
+                ov.put("k", "offset"); ov.put("v", String.valueOf(offset));
+                d.insertWithOnConflict("tg_meta", null, ov, android.database.sqlite.SQLiteDatabase.CONFLICT_REPLACE);
+                return "{\"ok\":true,\"added\":" + added + "}";
+            } catch (Exception e) { return "{\"ok\":false,\"error\":\"" + tgEscape(String.valueOf(e.getMessage())) + "\"}"; }
         }
     }
 
@@ -2002,6 +2167,8 @@ public class MainActivity extends Activity {
                 Uri url = request.getUrl();
                 if ("aperture.local".equals(url.getHost())) {
                     String path = url.getPath();
+                    if (path != null && path.startsWith("/tgthumb/")) return tgThumbResponse(path.substring(9));
+                    if (path != null && path.startsWith("/tgmedia/")) return tgMediaResponse(path.substring(9), request);
                     if (path != null && path.startsWith("/thumb/")) {
                         return mediaResponse(path.substring(7), true);
                     }
