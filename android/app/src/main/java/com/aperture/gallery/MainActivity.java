@@ -1631,6 +1631,26 @@ public class MainActivity extends Activity {
         } catch (Exception e) { return notFound(); }
     }
 
+    private long tgSendDoc(String fileName, byte[] data, String mime) throws Exception {
+        String boundary = "----ApertureIdx" + System.currentTimeMillis();
+        java.io.ByteArrayOutputStream mp = new java.io.ByteArrayOutputStream();
+        String p1 = "--" + boundary + "\r\nContent-Disposition: form-data; name=\"chat_id\"\r\n\r\n" + com.aperture.gallery.BuildConfig.TELEGRAM_CHANNEL_ID + "\r\n";
+        mp.write(p1.getBytes("UTF-8"));
+        String p2 = "--" + boundary + "\r\nContent-Disposition: form-data; name=\"document\"; filename=\"" + fileName + "\"\r\nContent-Type: " + mime + "\r\n\r\n";
+        mp.write(p2.getBytes("UTF-8"));
+        mp.write(data);
+        mp.write(("\r\n--" + boundary + "--\r\n").getBytes("UTF-8"));
+        String resp = tgApi("sendDocument", "", mp.toByteArray(), "multipart/form-data; boundary=" + boundary);
+        org.json.JSONObject j = new org.json.JSONObject(resp);
+        if (!j.optBoolean("ok")) throw new Exception(j.optString("description", "sendDocument failed"));
+        return j.getJSONObject("result").getLong("message_id");
+    }
+    private void tgWriteIndex(org.json.JSONArray arr, long oldPinId) throws Exception {
+        long mid = tgSendDoc("aperture_index.json", arr.toString().getBytes("UTF-8"), "application/json");
+        tgApi("pinChatMessage", "chat_id=" + com.aperture.gallery.BuildConfig.TELEGRAM_CHANNEL_ID + "&message_id=" + mid + "&disable_notification=true", null, null);
+        if (oldPinId > 0) { try { tgApi("deleteMessage", "chat_id=" + com.aperture.gallery.BuildConfig.TELEGRAM_CHANNEL_ID + "&message_id=" + oldPinId, null, null); } catch (Exception ignored) {} }
+    }
+
     private class TelegramBridge {
         @android.webkit.JavascriptInterface
         public String tgHasKeys() {
@@ -1724,47 +1744,75 @@ public class MainActivity extends Activity {
             try {
                 ensureTgSchema();
                 android.database.sqlite.SQLiteDatabase d = getTgDb();
-                long offset = 0;
-                android.database.Cursor oc = d.rawQuery("SELECT v FROM tg_meta WHERE k='offset'", null);
-                if (oc.moveToFirst()) { try { offset = Long.parseLong(oc.getString(0)); } catch (Exception ignored) {} }
-                oc.close();
+                long pinId = 0; org.json.JSONArray remote = null;
+                try {
+                    String cr = tgApi("getChat", "chat_id=" + com.aperture.gallery.BuildConfig.TELEGRAM_CHANNEL_ID, null, null);
+                    org.json.JSONObject cj = new org.json.JSONObject(cr);
+                    if (cj.optBoolean("ok")) {
+                        org.json.JSONObject pin = cj.getJSONObject("result").optJSONObject("pinned_message");
+                        if (pin != null) {
+                            pinId = pin.optLong("message_id");
+                            org.json.JSONObject doc = pin.optJSONObject("document");
+                            if (doc != null && "aperture_index.json".equals(doc.optString("file_name"))) {
+                                String fp = tgGetFile(doc.optString("file_id"));
+                                byte[] bd = tgDownloadFile(fp);
+                                remote = new org.json.JSONArray(new String(bd, "UTF-8"));
+                            }
+                        }
+                    }
+                } catch (Exception ignored) {}
                 int added = 0;
-                for (int round = 0; round < 6; round++) {
-                    String resp = tgApi("getUpdates", "timeout=0&limit=100&offset=" + offset, null, null);
-                    org.json.JSONObject j = new org.json.JSONObject(resp);
-                    if (!j.optBoolean("ok")) break;
-                    org.json.JSONArray arr = j.optJSONArray("result");
-                    if (arr == null || arr.length() == 0) break;
-                    for (int i = 0; i < arr.length(); i++) {
-                        org.json.JSONObject up = arr.getJSONObject(i);
-                        offset = up.optLong("update_id") + 1;
-                        org.json.JSONObject msg = up.optJSONObject("channel_post");
-                        if (msg == null) msg = up.optJSONObject("message");
-                        if (msg == null) continue;
-                        org.json.JSONObject chat = msg.optJSONObject("chat");
-                        if (chat == null) continue;
-                        if (!String.valueOf(chat.optLong("id")).equals(com.aperture.gallery.BuildConfig.TELEGRAM_CHANNEL_ID)) continue;
-                        long msgId = msg.optLong("message_id");
-                        long date = msg.optLong("date");
-                        String fileId = null, name = null, mime = null, thumb = null; long size = 0;
-                        org.json.JSONObject doc = msg.optJSONObject("document");
-                        org.json.JSONObject vid = msg.optJSONObject("video");
-                        org.json.JSONArray ph = msg.optJSONArray("photo");
-                        org.json.JSONObject aud = msg.optJSONObject("audio");
-                        if (doc != null) { fileId = doc.optString("file_id"); name = doc.optString("file_name", "file"); mime = doc.optString("mime_type", "application/octet-stream"); size = doc.optLong("file_size"); org.json.JSONObject th = doc.optJSONObject("thumbnail"); if (th != null) thumb = th.optString("file_id"); }
-                        else if (vid != null) { fileId = vid.optString("file_id"); name = vid.optString("file_name", "video.mp4"); mime = vid.optString("mime_type", "video/mp4"); size = vid.optLong("file_size"); org.json.JSONObject th = vid.optJSONObject("thumbnail"); if (th != null) thumb = th.optString("file_id"); }
-                        else if (ph != null && ph.length() > 0) { org.json.JSONObject big = ph.getJSONObject(ph.length() - 1); fileId = big.optString("file_id"); name = "photo_" + msgId + ".jpg"; mime = "image/jpeg"; size = big.optLong("file_size"); thumb = ph.getJSONObject(Math.min(1, ph.length() - 1)).optString("file_id"); }
-                        else if (aud != null) { fileId = aud.optString("file_id"); name = aud.optString("file_name", "audio.mp3"); mime = aud.optString("mime_type", "audio/mpeg"); size = aud.optLong("file_size"); }
-                        else continue;
-                        if (fileId == null || fileId.isEmpty()) continue;
-                        saveTgMappingFull("tg_" + msgId, msgId, fileId, name, size, mime, kindOf(mime), date, "channel", thumb);
+                if (remote != null) {
+                    for (int i = 0; i < remote.length(); i++) {
+                        org.json.JSONObject e = remote.getJSONObject(i);
+                        String key = e.optString("key"); if (key.isEmpty()) continue;
+                        saveTgMappingFull(key, e.optLong("msg"), e.optString("file"), e.optString("name"), e.optLong("size"), e.optString("mime"), e.optString("kind"), e.optLong("ts"), e.optString("src", "channel"), e.optString("thumb", ""));
                         added++;
                     }
-                    if (arr.length() < 100) break;
                 }
-                android.content.ContentValues ov = new android.content.ContentValues();
-                ov.put("k", "offset"); ov.put("v", String.valueOf(offset));
-                d.insertWithOnConflict("tg_meta", null, ov, android.database.sqlite.SQLiteDatabase.CONFLICT_REPLACE);
+                try {
+                    String resp = tgApi("getUpdates", "timeout=0&limit=100", null, null);
+                    org.json.JSONObject j = new org.json.JSONObject(resp);
+                    if (j.optBoolean("ok")) {
+                        org.json.JSONArray arr = j.optJSONArray("result");
+                        if (arr != null) for (int i = 0; i < arr.length(); i++) {
+                            org.json.JSONObject up = arr.getJSONObject(i);
+                            org.json.JSONObject msg = up.optJSONObject("channel_post");
+                            if (msg == null) msg = up.optJSONObject("message");
+                            if (msg == null) continue;
+                            org.json.JSONObject chat = msg.optJSONObject("chat");
+                            if (chat == null) continue;
+                            if (!String.valueOf(chat.optLong("id")).equals(com.aperture.gallery.BuildConfig.TELEGRAM_CHANNEL_ID)) continue;
+                            long msgId = msg.optLong("message_id"); long date = msg.optLong("date");
+                            String fileId = null, name = null, mime = null, thumb = null; long size = 0;
+                            org.json.JSONObject doc = msg.optJSONObject("document");
+                            org.json.JSONObject vid = msg.optJSONObject("video");
+                            org.json.JSONArray ph = msg.optJSONArray("photo");
+                            org.json.JSONObject aud = msg.optJSONObject("audio");
+                            if (doc != null) { fileId = doc.optString("file_id"); name = doc.optString("file_name", "file"); mime = doc.optString("mime_type", "application/octet-stream"); size = doc.optLong("file_size"); org.json.JSONObject th = doc.optJSONObject("thumbnail"); if (th != null) thumb = th.optString("file_id"); }
+                            else if (vid != null) { fileId = vid.optString("file_id"); name = vid.optString("file_name", "video.mp4"); mime = vid.optString("mime_type", "video/mp4"); size = vid.optLong("file_size"); org.json.JSONObject th = vid.optJSONObject("thumbnail"); if (th != null) thumb = th.optString("file_id"); }
+                            else if (ph != null && ph.length() > 0) { org.json.JSONObject big = ph.getJSONObject(ph.length() - 1); fileId = big.optString("file_id"); name = "photo_" + msgId + ".jpg"; mime = "image/jpeg"; size = big.optLong("file_size"); thumb = ph.getJSONObject(Math.min(1, ph.length() - 1)).optString("file_id"); }
+                            else if (aud != null) { fileId = aud.optString("file_id"); name = aud.optString("file_name", "audio.mp3"); mime = aud.optString("mime_type", "audio/mpeg"); size = aud.optLong("file_size"); }
+                            else continue;
+                            if (fileId == null || fileId.isEmpty()) continue;
+                            if ("aperture_index.json".equals(name)) continue;
+                            saveTgMappingFull("tg_" + msgId, msgId, fileId, name, size, mime, kindOf(mime), date, "channel", thumb);
+                            added++;
+                        }
+                    }
+                } catch (Exception ignored) {}
+                org.json.JSONArray local = new org.json.JSONArray();
+                android.database.Cursor c = d.rawQuery("SELECT key,msg_id,file_id,name,size,mime,kind,ts,src,thumb FROM tg_map ORDER BY ts DESC, key", null);
+                while (c.moveToNext()) {
+                    org.json.JSONObject o = new org.json.JSONObject();
+                    o.put("key", c.getString(0)); o.put("msg", c.getLong(1)); o.put("file", c.getString(2)); o.put("name", c.getString(3)); o.put("size", c.getLong(4));
+                    o.put("mime", c.isNull(5) ? "" : c.getString(5)); o.put("kind", c.isNull(6) ? "" : c.getString(6)); o.put("ts", c.getLong(7));
+                    o.put("src", c.isNull(8) ? "channel" : c.getString(8)); o.put("thumb", c.isNull(9) ? "" : c.getString(9));
+                    local.put(o);
+                }
+                c.close();
+                boolean same = remote != null && remote.toString().equals(local.toString());
+                if (!same && local.length() > 0) { try { tgWriteIndex(local, pinId); } catch (Exception ignored) {} }
                 return "{\"ok\":true,\"added\":" + added + "}";
             } catch (Exception e) { return "{\"ok\":false,\"error\":\"" + tgEscape(String.valueOf(e.getMessage())) + "\"}"; }
         }
