@@ -5437,3 +5437,252 @@ window.uploadOne=window.apStrictUpload;
 window.uploadLocalKeys=window.apStrictUpload;
 })();
 </script>
+<!--AP39-START--><style>
+#tgCloud{--tg1:#2AABEE;--tg2:#229ED9;--tgr:#ff5d68;--tgr2:#e0313f;--tgg:#3ddc97;--tgg2:#1fbf7f}
+#tgCloud .tgbar{display:flex;align-items:center;gap:8px;padding:4px 2px 12px;flex-wrap:wrap}
+#tgCloud .tgcrumb{display:flex;align-items:center;gap:6px;font-size:13px;font-weight:650;color:var(--txt);flex:1;min-width:0}
+#tgCloud .tgcrumb small{color:var(--dim);font-weight:500}
+#tgCloud .tgbtn{display:inline-flex;align-items:center;gap:7px;min-height:40px;padding:0 15px;border-radius:12px;
+ border:1px solid var(--line);background:var(--s2);color:var(--txt);font-size:13px;font-weight:650;cursor:pointer;
+ transition:transform .15s,box-shadow .15s;box-shadow:0 2px 7px rgba(0,0,0,.14)}
+#tgCloud .tgbtn:active{transform:scale(.96)}
+#tgCloud .tgbtn.p{background:linear-gradient(135deg,var(--tg1),var(--tg2));border-color:transparent;color:#fff}
+#tgCloud .tgbtn svg{width:16px;height:16px}
+#tgCloud .tgcards{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;padding:6px 2px}
+#tgCloud .tgcard{position:relative;display:flex;flex-direction:column;gap:10px;padding:18px 16px;border-radius:18px;
+ border:1px solid var(--line);background:linear-gradient(160deg,var(--s1),var(--s2));cursor:pointer;overflow:hidden;
+ min-height:132px;text-align:left;transition:transform .16s,box-shadow .16s;box-shadow:0 4px 14px rgba(0,0,0,.16)}
+#tgCloud .tgcard:active{transform:scale(.97)}
+#tgCloud .tgcard::before{content:"";position:absolute;inset:0 0 auto 0;height:3px;background:linear-gradient(90deg,var(--tg1),var(--tg2))}
+#tgCloud .tgcard .ic{width:46px;height:46px;border-radius:14px;display:grid;place-items:center;color:#fff;
+ background:linear-gradient(135deg,var(--tg1),var(--tg2));box-shadow:0 6px 16px rgba(42,171,238,.35)}
+#tgCloud .tgcard .ic svg{width:22px;height:22px}
+#tgCloud .tgcard b{font-size:15px;font-weight:700}
+#tgCloud .tgcard small{font-size:11.5px;color:var(--dim)}
+#tgCloud .tgcard .n{position:absolute;top:14px;right:16px;font-size:22px;font-weight:800;color:var(--tg1);font-variant-numeric:tabular-nums}
+#tgCloud .tgfolders{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:9px;padding:4px 2px 12px}
+#tgCloud .tgfolder{display:flex;align-items:center;gap:10px;padding:12px 13px;border-radius:13px;border:1px solid var(--line);
+ background:var(--s1);cursor:pointer;text-align:left;transition:transform .15s}
+#tgCloud .tgfolder:active{transform:scale(.97)}
+#tgCloud .tgfolder .fi{width:36px;height:36px;border-radius:10px;display:grid;place-items:center;color:var(--tg1);
+ background:color-mix(in srgb,var(--tg1) 16%,var(--s2))}
+#tgCloud .tgfolder .fi svg{width:18px;height:18px}
+#tgCloud .tgfolder b{font-size:13px;font-weight:650;display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#tgCloud .tgfolder small{font-size:10.5px;color:var(--dim)}
+#tgCloud .tgfile{position:relative}
+#tgCloud .tgmore{position:absolute;top:6px;right:6px;width:28px;height:28px;border-radius:9px;display:grid;place-items:center;
+ background:rgba(6,8,14,.62);border:1px solid rgba(255,255,255,.22);color:#fff;z-index:5;cursor:pointer;-webkit-backdrop-filter:blur(4px);backdrop-filter:blur(4px)}
+#tgCloud .tgmore svg{width:15px;height:15px}
+#tgCloud .tgph{width:100%;height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;
+ background:linear-gradient(160deg,var(--s2),var(--s3));color:var(--tg1)}
+#tgCloud .tgph svg{width:30px;height:30px}
+#tgCloud .tgph span{font-size:10px;font-weight:700;letter-spacing:.5px;color:var(--dim)}
+#tgCloud .vbadge{position:absolute;left:6px;bottom:6px;background:rgba(6,8,14,.78);color:var(--cy);border-radius:6px;
+ padding:2px 6px;font-size:9.5px;font-weight:700;letter-spacing:.4px}
+.tgSheet .tgsHead{display:flex;align-items:center;gap:12px;margin-bottom:14px}
+.tgSheet .tgsHead .th{width:52px;height:52px;border-radius:12px;object-fit:cover;background:var(--s2);flex:0 0 auto}
+.tgSheet .tgsHead b{font-size:14px;font-weight:650;word-break:break-all;display:block}
+.tgSheet .tgsHead small{font-size:11.5px;color:var(--dim)}
+.tgSheet .tgActions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}
+.tgSheet .ta{display:flex;align-items:center;justify-content:center;gap:8px;min-height:50px;padding:0 12px;border-radius:14px;
+ border:0;color:#fff;font-size:13.5px;font-weight:700;cursor:pointer;transition:transform .15s,filter .15s;box-shadow:0 4px 12px rgba(0,0,0,.2)}
+.tgSheet .ta:active{transform:scale(.96);filter:brightness(.94)}
+.tgSheet .ta svg{width:18px;height:18px}
+.tgSheet .ta.red{background:linear-gradient(135deg,#ff5d68,#e0313f)}
+.tgSheet .ta.blue{background:linear-gradient(135deg,#2AABEE,#229ED9)}
+.tgSheet .ta.green{background:linear-gradient(135deg,#3ddc97,#1fbf7f)}
+.tgSheet .ta.slate{background:linear-gradient(135deg,#3a4152,#252b38)}
+.tgSheet .ta.wide{grid-column:1/-1}
+.tgSheet .tgPick{display:flex;flex-direction:column;gap:7px;max-height:46vh;overflow:auto}
+.tgSheet .tgPick button{display:flex;align-items:center;gap:10px;padding:12px 13px;border-radius:12px;border:1px solid var(--line);
+ background:var(--s2);color:var(--txt);font-size:13.5px;font-weight:600;cursor:pointer;text-align:left}
+.tgSheet .tgPick button:active{background:var(--s3)}
+.tgSheet .tgPick svg{width:17px;height:17px;color:var(--tg1,#2AABEE)}
+.tgSheet .tgNewRow{display:flex;gap:8px;margin-top:12px}
+.tgSheet .tgNewRow input{flex:1;min-height:46px;border-radius:12px;border:1px solid var(--line);background:var(--s2);padding:0 14px;font-size:14px;color:var(--txt)}
+</style><script>
+(function(){
+if(window._apPhase39)return;window._apPhase39=true;
+var SHARE="shareMedia",DELM="deleteMedia";
+function tgActive(){try{return !!(window.ApertureTG&&window.ApertureTG.tgHasKeys&&window.ApertureTG.tgHasKeys()==='true');}catch(e){return false;}}
+var _p38cloud=window.cloudTab;
+function ic(n){var p={
+ cloud:'<path d="M17.5 19a4.5 4.5 0 0 0 .4-9A6 6 0 0 0 6.1 8.5 4.5 4.5 0 0 0 6.5 19z"/>',
+ phone:'<rect x="7" y="2.5" width="10" height="19" rx="2.5"/><path d="M11 18.5h2"/>',
+ folder:'<path d="M3 7a2 2 0 0 1 2-2h4l2 2.5h8a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
+ plus:'<path d="M12 5v14M5 12h14"/>',
+ back:'<path d="M15 18l-6-6 6-6"/>',
+ share:'<circle cx="18" cy="5" r="2.6"/><circle cx="6" cy="12" r="2.6"/><circle cx="18" cy="19" r="2.6"/><path d="M8.3 10.8l7.4-4.3M8.3 13.2l7.4 4.3"/>',
+ download:'<path d="M12 3v12M7 10l5 5 5-5"/><path d="M4 20h16"/>',
+ trash:'<path d="M4 7h16M9 7V4.5h6V7M6.5 7l1 13h9l1-13"/>',
+ cloudoff:'<path d="M17.5 19a4.5 4.5 0 0 0 .4-9A6 6 0 0 0 6.1 8.5 4.5 4.5 0 0 0 6.5 19z"/><path d="M4 4l16 16"/>',
+ phoneoff:'<rect x="7" y="2.5" width="10" height="19" rx="2.5"/><path d="M4 4l16 16"/>',
+ move:'<path d="M3 7a2 2 0 0 1 2-2h4l2 2.5h8a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M12 11v5M9.5 13.5L12 11l2.5 2.5"/>',
+ more:'<circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/>',
+ play:'<path d="M8 5.5v13l11-6.5z" fill="currentColor" stroke="none"/>',
+ image:'<rect x="3" y="4.5" width="18" height="15" rx="2.5"/><circle cx="8.5" cy="10" r="1.8"/><path d="M21 16l-5-5-6 6"/>',
+ video:'<rect x="3" y="5.5" width="13" height="13" rx="2.5"/><path d="M16 10l5-3v10l-5-3z"/>',
+ refresh:'<path d="M20 11a8 8 0 1 0-2.3 6.3"/><path d="M20 5v6h-6"/>'};
+ return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">'+(p[n]||'')+'</svg>';}
+var TG={section:null,folder:null,items:[],folders:{both:[],cloud:[]},assign:{both:{},cloud:{}}};
+try{var sv=JSON.parse(localStorage.getItem('aperture.tg.folders.v1')||'{}');
+ if(sv.folders)TG.folders=sv.folders; if(sv.assign)TG.assign=sv.assign;}catch(e){}
+function saveF(){try{localStorage.setItem('aperture.tg.folders.v1',JSON.stringify({folders:TG.folders,assign:TG.assign}));}catch(e){}}
+function uid(){return 'f'+Date.now().toString(36)+Math.random().toString(36).slice(2,6);}
+function loadData(){
+ var cloud=[],local=[];
+ try{cloud=JSON.parse(window.ApertureTG.tgGetAll()||'[]');}catch(e){}
+ try{local=JSON.parse(window.ApertureMedia.getMedia()||'[]');}catch(e){}
+ var byKey={};local.forEach(function(it){byKey[String(it.id).replace(/^phone_/,'')]=it;});
+ TG.items=cloud.map(function(c){
+  var loc=byKey[c.key]||null;
+  if(!loc){for(var i=0;i<local.length;i++){if(String(local[i].name).toLowerCase()===String(c.name).toLowerCase()){loc=local[i];break;}}}
+  var kind=loc?loc.kind:(/\.(mp4|mov|mkv|webm|3gp|m4v)$/i.test(c.name)?'video':'image');
+  var lk=loc?String(loc.id).replace(/^phone_/,''):null;
+  return {key:c.key,name:c.name,size:c.size||0,kind:kind,local:loc,section:loc?'both':'cloud',
+   thumb:lk?('https://aperture.local/thumb/'+lk):null,localKey:lk};
+ });
+}
+function foldersAt(sec,par){return TG.folders[sec].filter(function(f){return f.parent===par;});}
+function filesAt(sec,fid){return TG.items.filter(function(it){return it.section===sec&&(TG.assign[sec][it.key]||null)===fid;});}
+function folderName(sec,id){var f=TG.folders[sec].find(function(x){return x.id===id;});return f?f.name:'';}
+function countSec(sec){return TG.items.filter(function(x){return x.section===sec;}).length;}
+function tile(it,idx){
+ var inner;
+ if(it.thumb){inner='<img loading="lazy" src="'+it.thumb+'" alt="">';}
+ else{inner='<div class="tgph">'+ic(it.kind==='video'?'video':'image')+'<span>'+(String(it.name).split('.').pop()||'FILE').toUpperCase().slice(0,5)+'</span></div>';}
+ var play=it.kind==='video'?'<span class="play"><i>'+ic('play')+'</i></span><span class="vbadge">VIDEO</span>':'';
+ return '<div class="cell tgfile"><button class="t" data-tgi="'+idx+'">'+inner+play+
+  '<span class="tgmore" data-tgm="'+idx+'">'+ic('more')+'</span></button>'+
+  '<div class="cap">'+esc(it.name)+'<small>'+kb(it.size||0)+'</small></div></div>';
+}
+function render(){
+ var head=$('head'),body=$('body');
+ head.innerHTML='';
+ var h='<div id="tgCloud">';
+ if(TG.section===null){
+  h+='<div class="tgbar"><div class="tgcrumb">'+ic('cloud')+' Telegram Cloud</div>'+
+     '<button class="tgbtn" id="tgRefresh">'+ic('refresh')+'Refresh</button></div>';
+  h+='<div class="tgcards">'+
+   '<button class="tgcard" data-sec="both"><span class="n">'+countSec('both')+'</span><span class="ic">'+ic('phone')+'</span><b>Phone and Cloud</b><small>On your phone and in Telegram</small></button>'+
+   '<button class="tgcard" data-sec="cloud"><span class="n">'+countSec('cloud')+'</span><span class="ic">'+ic('cloud')+'</span><b>Cloud only</b><small>In Telegram, not on phone</small></button>'+
+   '</div>';
+  h+='</div>';body.innerHTML=h;
+  body.querySelectorAll('[data-sec]').forEach(function(b){b.onclick=function(){TG.section=b.dataset.sec;TG.folder=null;render();};});
+  $('tgRefresh').onclick=function(){loadData();render();toast('Refreshed');};
+  return;
+ }
+ var sec=TG.section,secName=sec==='both'?'Phone and Cloud':'Cloud only';
+ var crumb='<small>Telegram</small> '+ic('back')+' '+secName;
+ if(TG.folder){crumb+=' <small>/</small> '+esc(folderName(sec,TG.folder));}
+ h+='<div class="tgbar"><button class="tgbtn" id="tgBack">'+ic('back')+'Back</button>'+
+    '<div class="tgcrumb">'+crumb+'</div>'+
+    '<button class="tgbtn p" id="tgNewFolder">'+ic('plus')+'New subfolder</button></div>';
+ var subs=foldersAt(sec,TG.folder);
+ if(subs.length){h+='<div class="tgfolders">';subs.forEach(function(f){
+   var n=filesAt(sec,f.id).length;
+   h+='<button class="tgfolder" data-fid="'+f.id+'"><span class="fi">'+ic('folder')+'</span><span style="min-width:0"><b>'+esc(f.name)+'</b><small>'+n+' file'+(n===1?'':'s')+'</small></span></button>';});
+  h+='</div>';}
+ var files=filesAt(sec,TG.folder);
+ if(!files.length&&!subs.length){h+='<div class="empty"><div class="big">'+ic('cloud')+'</div><b>Nothing here yet</b>Create a subfolder or upload files.</div>';}
+ else if(files.length){h+='<div class="grid">';files.forEach(function(it){h+=tile(it,TG.items.indexOf(it));});h+='</div>';}
+ h+='</div>';body.innerHTML=h;
+ $('tgBack').onclick=function(){if(TG.folder){var f=TG.folders[sec].find(function(x){return x.id===TG.folder;});TG.folder=f?f.parent:null;}else{TG.section=null;}render();};
+ $('tgNewFolder').onclick=function(){newFolderModal(sec,TG.folder);};
+ body.querySelectorAll('[data-fid]').forEach(function(b){b.onclick=function(){TG.folder=b.dataset.fid;render();};});
+ wireTiles();
+}
+function wireTiles(){
+ var body=$('body');
+ body.querySelectorAll('[data-tgm]').forEach(function(b){b.onclick=function(e){e.stopPropagation();openActions(TG.items[+b.dataset.tgm]);};});
+ body.querySelectorAll('[data-tgi]').forEach(function(b){
+  var idx=+b.dataset.tgi,timer=null,sx=0,sy=0,long=false;
+  b.addEventListener('pointerdown',function(e){long=false;sx=e.clientX;sy=e.clientY;
+   timer=setTimeout(function(){long=true;if(navigator.vibrate)navigator.vibrate(18);openActions(TG.items[idx]);},480);});
+  function clear(){if(timer){clearTimeout(timer);timer=null;}}
+  b.addEventListener('pointermove',function(e){if(Math.abs(e.clientX-sx)>10||Math.abs(e.clientY-sy)>10)clear();});
+  b.addEventListener('pointerup',clear);b.addEventListener('pointercancel',clear);b.addEventListener('pointerleave',clear);
+  b.addEventListener('click',function(e){if(long){long=false;e.preventDefault();return;}
+   var it=TG.items[idx];
+   if(it.section==='both'&&typeof window.openLB==='function'){
+    var both=TG.items.filter(function(x){return x.section==='both'&&x.local;});
+    var li=both.findIndex(function(x){return x.key===it.key;});
+    if(li>=0){S.items=both.map(function(x){return x.local;});window.cloudItems=S.items;window.openLB(li);return;}
+   }
+   openActions(it);});
+ });
+}
+function openActions(it){
+ if(!it)return;
+ var th=it.thumb?'<img class="th" src="'+it.thumb+'">':'<div class="th" style="display:grid;place-items:center;color:#2AABEE">'+ic(it.kind==='video'?'video':'image')+'</div>';
+ var a='<div class="tgSheet"><div class="tgsHead">'+th+'<div style="min-width:0"><b>'+esc(it.name)+'</b><small>'+kb(it.size||0)+' &middot; '+(it.section==='both'?'Phone and Cloud':'Cloud only')+'</small></div></div><div class="tgActions">';
+ if(it.section==='both'){
+  a+='<button class="ta red" data-a="delphone">'+ic('phoneoff')+'Delete from phone</button>';
+  a+='<button class="ta red" data-a="delcloud">'+ic('cloudoff')+'Delete from cloud</button>';
+  a+='<button class="ta blue wide" data-a="share">'+ic('share')+'Share</button>';
+ }else{
+  a+='<button class="ta green" data-a="download">'+ic('download')+'Download to phone</button>';
+  a+='<button class="ta red" data-a="delcloud">'+ic('cloudoff')+'Delete from cloud</button>';
+ }
+ a+='<button class="ta slate wide" data-a="move">'+ic('move')+'Move to subfolder</button>';
+ a+='</div></div>';
+ sheet(a);
+ var root=document.querySelector('.tgSheet');
+ root.querySelectorAll('[data-a]').forEach(function(b){b.onclick=function(){doAction(b.dataset.a,it);};});
+}
+function reconcile(){setTimeout(function(){if(typeof S!=='undefined'&&S.tab==='cloud'){loadData();render();}},5000);}
+function doAction(a,it){
+ if(a==='delphone'){
+  if(!confirm('Delete "'+it.name+'" from phone? It stays in Telegram cloud. This permanently removes the local copy.'))return;
+  closeSheet();
+  try{window.ApertureMedia[DELM](JSON.stringify([it.localKey]));}catch(e){toast('Delete failed','bad');return;}
+  it.section='cloud';it.local=null;it.thumb=null;it.localKey=null;render();toast('Removed from phone');reconcile();
+ }else if(a==='delcloud'){
+  if(!confirm('Delete "'+it.name+'" from Telegram cloud?'))return;
+  closeSheet();var r={};try{r=JSON.parse(window.ApertureTG.tgDelete(it.key)||'{}');}catch(e){}
+  if(r.ok){TG.items=TG.items.filter(function(x){return x.key!==it.key;});delete TG.assign[it.section][it.key];saveF();render();toast('Deleted from cloud');reconcile();}
+  else toast('Cloud delete failed','bad');
+ }else if(a==='download'){
+  closeSheet();toast('Downloading...');var r={};try{r=JSON.parse(window.ApertureTG.tgDownload(it.key)||'{}');}catch(e){}
+  if(r.ok){toast('Saved to gallery');reconcile();}else toast('Download failed: '+(r.error||'unknown'),'bad');
+ }else if(a==='share'){
+  closeSheet();var am=window.ApertureMedia,done=false;
+  var names=[SHARE,'shareMedia','shareKeys','share'];
+  for(var i=0;i<names.length;i++){if(am&&typeof am[names[i]]==='function'){try{am[names[i]](JSON.stringify([it.localKey||it.key]));done=true;break;}catch(e){}}}
+  if(!done){try{fetch('https://aperture.local/media/'+(it.localKey||it.key)).then(function(r){return r.blob();}).then(function(bl){
+    var f=new File([bl],it.name,{type:bl.type||'application/octet-stream'});
+    if(navigator.canShare&&navigator.canShare({files:[f]})){navigator.share({files:[f]});}else toast('Share not available','warn');
+   }).catch(function(){toast('Share not available','warn');});}catch(e){toast('Share not available','warn');}}
+ }else if(a==='move'){
+  closeSheet();moveModal(it);
+ }
+}
+function moveModal(it){
+ var sec=it.section;
+ function depth(f){var d=0,p=f.parent;while(p){d++;var x=TG.folders[sec].find(function(y){return y.id===p;});p=x?x.parent:null;}return d;}
+ var a='<div class="tgSheet"><div class="tgsHead"><b>Move "'+esc(it.name)+'" to...</b></div><div class="tgPick">';
+ a+='<button data-mv="__root__">'+ic('cloud')+' '+secName(sec)+' (root)</button>';
+ TG.folders[sec].forEach(function(f){a+='<button data-mv="'+f.id+'" style="padding-left:'+(13+depth(f)*16)+'px">'+ic('folder')+' '+esc(f.name)+'</button>';});
+ a+='</div><div class="tgNewRow"><button class="tgbtn p" id="tgMvNew" style="width:100%;justify-content:center">'+ic('plus')+'New subfolder</button></div></div>';
+ sheet(a);
+ var root=document.querySelector('.tgSheet');
+ root.querySelectorAll('[data-mv]').forEach(function(b){b.onclick=function(){
+  var v=b.dataset.mv;if(v==='__root__')delete TG.assign[sec][it.key];else TG.assign[sec][it.key]=v;
+  saveF();closeSheet();render();toast('Moved');};});
+ $('tgMvNew').onclick=function(){closeSheet();newFolderModal(sec,TG.folder,function(fid){TG.assign[sec][it.key]=fid;saveF();render();toast('Moved');});};
+}
+function secName(s){return s==='both'?'Phone and Cloud':'Cloud only';}
+function newFolderModal(sec,parent,cb){
+ var a='<div class="tgSheet"><div class="tgsHead"><b>New subfolder in '+secName(sec)+'</b></div>'+
+  '<div class="tgNewRow"><input id="tgFName" placeholder="Folder name" maxlength="40"><button class="tgbtn p" id="tgFCreate">Create</button></div></div>';
+ sheet(a);
+ setTimeout(function(){var i=$('tgFName');if(i)i.focus();},120);
+ $('tgFCreate').onclick=function(){
+  var n=($('tgFName').value||'').trim();if(!n){toast('Enter a name','warn');return;}
+  var id=uid();TG.folders[sec].push({id:id,name:n,parent:parent||null});saveF();closeSheet();
+  if(cb)cb(id);else render();toast('Folder created');};
+}
+window.cloudTab=function(){if(tgActive()){loadData();TG.section=null;TG.folder=null;render();}else if(typeof _p38cloud==='function'){_p38cloud();}};
+setInterval(function(){if(typeof S!=='undefined'&&S.tab==='cloud'&&tgActive()){loadData();render();}},8000);
+})();
+</script><!--AP39-END-->
