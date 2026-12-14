@@ -5407,7 +5407,7 @@ window.uploadSelectedCloud=function(ids){
    var it=items[i];prog.item(it.name);
    setTimeout(function(){
     try{
-     var r=JSON.parse(window.ApertureTG.tgUpload(it.id,it.name,it.mime||'application/octet-stream',it.size||0)||'{}');
+     var r=JSON.parse(window.ApertureTG.tgUpload(String(it.id).replace(/^phone_/,''),it.name,it.mime||'application/octet-stream',it.size||0)||'{}');
      if(r.ok){ok++;prog.ok()}else{fail++;prog.fail(it.name,r.error||'failed')}
     }catch(e){fail++;prog.fail(it.name,String(e))}
     step(i+1);
@@ -5422,3 +5422,18 @@ window.uploadSelectedCloud=function(ids){
 </script>
 
 </body></html>
+
+<script>
+(function(){
+if(window._apPhase38d)return;window._apPhase38d=true;
+function tgActive(){try{return !!(window.ApertureTG&&window.ApertureTG.tgHasKeys&&window.ApertureTG.tgHasKeys()==='true');}catch(e){return false;}}
+var _p38u=window.uploadSelectedCloud;
+var _p32s=window.apStrictUpload;
+window.apStrictUpload=function(ids){
+ if(tgActive()){if(typeof _p38u==='function')return _p38u(ids);}
+ else if(typeof _p32s==='function'){return _p32s(ids);}
+};
+window.uploadOne=window.apStrictUpload;
+window.uploadLocalKeys=window.apStrictUpload;
+})();
+</script>

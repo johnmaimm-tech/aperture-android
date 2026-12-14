@@ -9,3 +9,8 @@ data/
 *.sqlite
 *.sqlite3
 .DS_Store
+phase*.py
+gen_phase*.py
+tg_*.java
+tg_*.js
+download-apk.sh
