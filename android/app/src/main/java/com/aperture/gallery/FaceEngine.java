@@ -76,6 +76,37 @@ public class FaceEngine {
         @Override public void onUpgrade(SQLiteDatabase d, int a, int b) {}
     }
 
+    private final Object dbLock = new Object();
+    private volatile ByteBuffer scanModel;
+    private final java.util.List<Interpreter> scanInterps =
+            java.util.Collections.synchronizedList(new java.util.ArrayList<Interpreter>());
+
+    private synchronized ByteBuffer scanModelBuf() throws Exception {
+        if (scanModel == null) {
+            InputStream in = activity.getAssets().open("ml/mobilefacenet.tflite");
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            byte[] b = new byte[16384]; int n;
+            while ((n = in.read(b)) > 0) out.write(b, 0, n);
+            in.close();
+            ByteBuffer buf = ByteBuffer.allocateDirect(out.size()).order(ByteOrder.nativeOrder());
+            buf.put(out.toByteArray()); buf.rewind();
+            scanModel = buf;
+        }
+        return scanModel;
+    }
+
+    private final ThreadLocal<Interpreter> tlInterpreter = new ThreadLocal<Interpreter>() {
+        @Override protected Interpreter initialValue() {
+            try {
+                Interpreter.Options opt = new Interpreter.Options();
+                opt.setNumThreads(1);
+                Interpreter it = new Interpreter(scanModelBuf(), opt);
+                scanInterps.add(it);
+                return it;
+            } catch (Exception e) { return null; }
+        }
+    };
+
     private synchronized FaceDetector detector() {
         if (detector == null) {
             FaceDetectorOptions o = new FaceDetectorOptions.Builder()
@@ -139,7 +170,9 @@ public class FaceEngine {
         }
         in.rewind();
         float[][] out = new float[1][DIM];
-        interpreter().run(in, out);
+            Interpreter it = tlInterpreter.get();
+            if (it == null) throw new Exception("interpreter unavailable");
+            it.run(in, out);
         float[] e = out[0];
         normalize(e);
         return e;
@@ -276,43 +309,64 @@ public class FaceEngine {
         if (scanning) return;
         scanning = true; stop = false;
         exec.submit(() -> {
-            int since = 0;
-            SQLiteDatabase d = db.getWritableDatabase();
+            List<Long> pending = new ArrayList<>();
             try {
+                SQLiteDatabase d = db.getWritableDatabase();
                 List<Long> ids = new ArrayList<>();
                 Cursor c = activity.getContentResolver().query(
                         MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
                         new String[]{MediaStore.Images.Media._ID}, null, null, null);
                 if (c != null) { while (c.moveToNext()) ids.add(c.getLong(0)); c.close(); }
                 for (Long id : ids) {
-                    if (stop) break;
                     String key = "image_" + id;
                     Cursor sc = d.rawQuery("SELECT 1 FROM scans WHERE item_key=?", new String[]{key});
                     boolean done = sc.moveToFirst(); sc.close();
-                    if (done) continue;
-                    int nf = 0;
-                    try {
-                        Uri uri = ContentUris.withAppendedId(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, id);
-                        Bitmap bmp = decode(uri, 1280);
-                        if (bmp != null) {
-                            List<Det> dets = detect(bmp);
-                            bmp.recycle();
-                            for (Det det : dets) {
-                                int pid = assignPerson(det.emb);
-                                saveFace(key, pid, det.emb, det.thumb);
-                                nf++;
-                            }
-                        }
-                    } catch (Exception ignored) {}
-                    ContentValues sv = new ContentValues();
-                    sv.put("item_key", key); sv.put("n_faces", nf);
-                    sv.put("ts", System.currentTimeMillis() / 1000);
-                    d.insertWithOnConflict("scans", null, sv, SQLiteDatabase.CONFLICT_REPLACE);
-                    since++;
-                    if (since >= 15) { since = 0; callback.onPeopleUpdated(); }
-                    try { Thread.sleep(20); } catch (InterruptedException ignored) {}
+                    if (!done) pending.add(id);
                 }
             } catch (Exception ignored) {}
+            if (pending.isEmpty()) { callback.onPeopleUpdated(); scanning = false; return; }
+            int workers = Math.max(3, Math.min(6, Runtime.getRuntime().availableProcessors()));
+            if (workers > pending.size()) workers = pending.size();
+            java.util.List<java.util.List<Long>> chunks = new ArrayList<>();
+            for (int w = 0; w < workers; w++) chunks.add(new ArrayList<Long>());
+            for (int i = 0; i < pending.size(); i++) chunks.get(i % workers).add(pending.get(i));
+            final java.util.concurrent.atomic.AtomicInteger processed = new java.util.concurrent.atomic.AtomicInteger(0);
+            ExecutorService pool = Executors.newFixedThreadPool(workers);
+            for (java.util.List<Long> chunk : chunks) {
+                pool.submit(() -> {
+                    for (Long id : chunk) {
+                        if (stop) break;
+                        String key = "image_" + id;
+                        int nf = 0;
+                        List<Det> dets = null;
+                        try {
+                            Uri uri = ContentUris.withAppendedId(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, id);
+                            Bitmap bmp = decode(uri, 1280);
+                            if (bmp != null) { dets = detect(bmp); bmp.recycle(); }
+                        } catch (Exception ignored) {}
+                        synchronized (dbLock) {
+                            try {
+                                SQLiteDatabase dd = db.getWritableDatabase();
+                                if (dets != null) {
+                                    for (Det det : dets) {
+                                        int pid = assignPerson(det.emb);
+                                        saveFace(key, pid, det.emb, det.thumb);
+                                        nf++;
+                                    }
+                                }
+                                ContentValues sv = new ContentValues();
+                                sv.put("item_key", key); sv.put("n_faces", nf);
+                                sv.put("ts", System.currentTimeMillis() / 1000);
+                                dd.insertWithOnConflict("scans", null, sv, SQLiteDatabase.CONFLICT_REPLACE);
+                            } catch (Exception ignored) {}
+                        }
+                        int p = processed.incrementAndGet();
+                        if (p % 25 == 0) callback.onPeopleUpdated();
+                    }
+                });
+            }
+            pool.shutdown();
+            try { pool.awaitTermination(365, java.util.concurrent.TimeUnit.DAYS); } catch (InterruptedException ignored) {}
             callback.onPeopleUpdated();
             scanning = false;
         });
@@ -559,6 +613,7 @@ public class FaceEngine {
         stop = true;
         exec.shutdownNow();
         try { if (interpreter != null) interpreter.close(); } catch (Exception ignored) {}
+        synchronized (scanInterps) { for (Interpreter it : scanInterps) { try { it.close(); } catch (Exception ignored) {} } scanInterps.clear(); }
         try { if (detector != null) detector.close(); } catch (Exception ignored) {}
         try { db.close(); } catch (Exception ignored) {}
     }
