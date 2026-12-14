@@ -5683,6 +5683,7 @@ function newFolderModal(sec,parent,cb){
   if(cb)cb(id);else render();toast('Folder created');};
 }
 window.cloudTab=function(){if(tgActive()){loadData();TG.section=null;TG.folder=null;render();}else if(typeof _p38cloud==='function'){_p38cloud();}};
-setInterval(function(){if(typeof S!=='undefined'&&S.tab==='cloud'&&tgActive()){loadData();render();}},8000);
+var _tgSig='';
+setInterval(function(){if(typeof S!=='undefined'&&S.tab==='cloud'&&tgActive()){loadData();var s=TG.items.map(function(x){return x.key+':'+x.section;}).join('|');if(s!==_tgSig){_tgSig=s;if(!document.querySelector('#sheet.on'))render();}}},8000);
 })();
 </script><!--AP39-END-->
