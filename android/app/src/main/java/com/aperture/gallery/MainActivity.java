@@ -1476,9 +1476,12 @@ public class MainActivity extends Activity {
         for (int i = 0; i < s.length(); i++) { char ch = s.charAt(i); if (ch == '"' || ch == '\\') sb.append('\\'); sb.append(ch); }
         return sb.toString();
     }
+    private SQLiteDatabase getTgDb() {
+        return openOrCreateDatabase("tg_cloud.db", MODE_PRIVATE, null);
+    }
     private void saveTgMapping(String key, int messageId, String fileId, String name, long size) {
         try {
-            SQLiteDatabase d = getWritableDatabase();
+            SQLiteDatabase d = getTgDb();
             d.execSQL("CREATE TABLE IF NOT EXISTS tg_map(key TEXT PRIMARY KEY, msg_id INTEGER, file_id TEXT, name TEXT, size INTEGER)");
             ContentValues v = new ContentValues();
             v.put("key", key); v.put("msg_id", messageId); v.put("file_id", fileId); v.put("name", name); v.put("size", size);
@@ -1487,7 +1490,8 @@ public class MainActivity extends Activity {
     }
     private String[] loadTgMapping(String key) {
         try {
-            SQLiteDatabase d = getReadableDatabase();
+            SQLiteDatabase d = getTgDb();
+            d.execSQL("CREATE TABLE IF NOT EXISTS tg_map(key TEXT PRIMARY KEY, msg_id INTEGER, file_id TEXT, name TEXT, size INTEGER)");
             Cursor c = d.rawQuery("SELECT msg_id, file_id, name FROM tg_map WHERE key=?", new String[]{key});
             if (c.moveToFirst()) { String[] r = {String.valueOf(c.getInt(0)), c.getString(1), c.getString(2)}; c.close(); return r; }
             c.close();
@@ -1495,12 +1499,12 @@ public class MainActivity extends Activity {
         return null;
     }
     private void deleteTgMapping(String key) {
-        try { SQLiteDatabase d = getWritableDatabase(); d.delete("tg_map", "key=?", new String[]{key}); } catch (Exception ignored) {}
+        try { SQLiteDatabase d = getTgDb(); d.delete("tg_map", "key=?", new String[]{key}); } catch (Exception ignored) {}
     }
     private String getAllTgMappings() {
         JSONArray arr = new JSONArray();
         try {
-            SQLiteDatabase d = getReadableDatabase();
+            SQLiteDatabase d = getTgDb();
             d.execSQL("CREATE TABLE IF NOT EXISTS tg_map(key TEXT PRIMARY KEY, msg_id INTEGER, file_id TEXT, name TEXT, size INTEGER)");
             Cursor c = d.rawQuery("SELECT key, name, size FROM tg_map", null);
             while (c.moveToNext()) {
