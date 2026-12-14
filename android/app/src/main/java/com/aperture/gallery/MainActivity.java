@@ -87,6 +87,7 @@ public class MainActivity extends Activity {
     private Map<String, String> geoCountries = null;
     private final Object placesLock = new Object();
     private FaceEngine faceEngine;
+    private final android.util.LruCache<String, byte[]> thumbCache = new android.util.LruCache<>(96);
 
     private boolean permissionDialogShown = false;
 
@@ -504,6 +505,13 @@ public class MainActivity extends Activity {
 
         try {
             if (thumbnail) {
+                byte[] cached = thumbCache.get(key);
+                if (cached != null) {
+                    Map<String, String> hh = new HashMap<>();
+                    hh.put("Cache-Control", "private, max-age=86400");
+                    thumbCache.put(key, output.toByteArray());
+                return new WebResourceResponse("image/jpeg", null, 200, "OK", hh, new ByteArrayInputStream(cached));
+                }
                 Bitmap bitmap = null;
                 if (Build.VERSION.SDK_INT >= 29) {
                     try {
@@ -1663,28 +1671,44 @@ public class MainActivity extends Activity {
             try {
                 Uri uri = resolveUri(key);
                 if (uri == null) return "{\"ok\":false,\"error\":\"no media\"}";
-                byte[] data;
-                java.io.InputStream is = getContentResolver().openInputStream(uri);
-                java.io.ByteArrayOutputStream bo = new java.io.ByteArrayOutputStream();
-                byte[] b = new byte[65536]; int r; while ((r = is.read(b)) > 0) bo.write(b, 0, r);
-                is.close(); data = bo.toByteArray();
+                long fileSize = size;
+                if (fileSize <= 0) {
+                    android.database.Cursor c = getContentResolver().query(uri, new String[]{MediaStore.MediaColumns.SIZE}, null, null, null);
+                    if (c != null) { if (c.moveToFirst()) fileSize = c.getLong(0); c.close(); }
+                }
+                if (fileSize <= 0) return "{\"ok\":false,\"error\":\"unknown size\"}";
+                if (fileSize > 50L * 1024 * 1024) return "{\"ok\":false,\"error\":\"Telegram limits bot uploads to 50 MB\"}";
                 String boundary = "----Aperture" + System.currentTimeMillis();
-                java.io.ByteArrayOutputStream mp = new java.io.ByteArrayOutputStream();
                 String part1 = "--" + boundary + "\r\nContent-Disposition: form-data; name=\"chat_id\"\r\n\r\n" + com.aperture.gallery.BuildConfig.TELEGRAM_CHANNEL_ID + "\r\n";
-                mp.write(part1.getBytes("UTF-8"));
                 String part2 = "--" + boundary + "\r\nContent-Disposition: form-data; name=\"document\"; filename=\"" + tgEscape(name) + "\"\r\nContent-Type: " + (mime == null ? "application/octet-stream" : mime) + "\r\n\r\n";
-                mp.write(part2.getBytes("UTF-8"));
-                mp.write(data);
                 String part3 = "\r\n--" + boundary + "--\r\n";
-                mp.write(part3.getBytes("UTF-8"));
-                String resp = tgApi("sendDocument", "", mp.toByteArray(), "multipart/form-data; boundary=" + boundary);
-                org.json.JSONObject j = new org.json.JSONObject(resp);
+                byte[] pre = (part1 + part2).getBytes("UTF-8");
+                byte[] post = part3.getBytes("UTF-8");
+                long total = pre.length + fileSize + post.length;
+                java.net.HttpURLConnection c = (java.net.HttpURLConnection) new java.net.URL("https://api.telegram.org/bot" + com.aperture.gallery.BuildConfig.TELEGRAM_BOT_TOKEN + "/sendDocument").openConnection();
+                c.setRequestMethod("POST");
+                c.setConnectTimeout(30000); c.setReadTimeout(300000);
+                c.setDoOutput(true);
+                c.setFixedLengthStreamingMode(total);
+                c.setRequestProperty("Content-Type", "multipart/form-data; boundary=" + boundary);
+                java.io.OutputStream out = c.getOutputStream();
+                out.write(pre);
+                java.io.InputStream in = getContentResolver().openInputStream(uri);
+                byte[] buf = new byte[65536]; int n;
+                while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+                in.close();
+                out.write(post); out.flush(); out.close();
+                int code = c.getResponseCode();
+                java.io.InputStream is = code >= 400 ? c.getErrorStream() : c.getInputStream();
+                java.io.ByteArrayOutputStream bo = new java.io.ByteArrayOutputStream();
+                if (is != null) { byte[] b = new byte[8192]; int r; while ((r = is.read(b)) > 0) bo.write(b, 0, r); is.close(); }
+                org.json.JSONObject j = new org.json.JSONObject(bo.toString("UTF-8"));
                 if (!j.optBoolean("ok")) return "{\"ok\":false,\"error\":\"" + tgEscape(j.optString("description", "upload failed")) + "\"}";
                 org.json.JSONObject msg = j.getJSONObject("result");
                 int messageId = msg.getInt("message_id");
                 org.json.JSONObject doc = msg.optJSONObject("document");
                 String fileId = doc != null ? doc.getString("file_id") : "";
-                saveTgMappingFull(key, messageId, fileId, name, size, mime, kindOf(mime), System.currentTimeMillis() / 1000, "app", null);
+                saveTgMappingFull(key, messageId, fileId, name, fileSize, mime, kindOf(mime), System.currentTimeMillis() / 1000, "app", null);
                 return "{\"ok\":true,\"status\":200,\"messageId\":" + messageId + "}";
             } catch (Exception e) { return "{\"ok\":false,\"error\":\"" + tgEscape(String.valueOf(e.getMessage())) + "\"}"; }
         }

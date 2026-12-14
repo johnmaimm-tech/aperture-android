@@ -5565,7 +5565,7 @@ function secName(s){return s==='both'?'Phone and Cloud':'Cloud only';}
 function byKey(k){return TG.items.find(function(x){return x.key===k;})||null;}
 function tile(it){
  var inner;
- if(it.thumb){inner='<img loading="lazy" src="'+it.thumb+'" alt="" onerror="this.style.display=\'none\'">';}
+ if(it.thumb){inner='<img loading="lazy" decoding="async" src="'+it.thumb+'" alt="" onerror="this.style.display=\'none\'">';}
  else{inner='<div class="tgph">'+ic(it.kind==='video'?'video':(it.kind==='image'?'image':'file'))+'<span>'+(String(it.name).split('.').pop()||'FILE').toUpperCase().slice(0,5)+'</span></div>';}
  var play=it.kind==='video'?'<span class="play"><i>'+ic('play')+'</i></span><span class="vbadge">VIDEO</span>':'';
  return '<div class="cell tgfile"><button type="button" class="tgt'+(TG.sel.has(it.key)?' on':'')+'" data-key="'+esc(it.key)+'">'+inner+play+'<span class="tpick">'+ic('check')+'</span><span class="tgmore" data-mkey="'+esc(it.key)+'">'+ic('more')+'</span></button><div class="cap">'+esc(it.name)+'<small>'+kb(it.size||0)+'</small></div></div>';
@@ -5802,9 +5802,9 @@ window.cloudTab=function(){
  else if(typeof _prevCloud==='function'){_prevCloud();}
 };
 var _tgSig='';
-setInterval(function(){if(typeof S!=='undefined'&&S.tab==='cloud'&&tgActive()){loadData();var s=TG.items.map(function(x){return x.key+':'+x.section;}).join('|');if(s!==_tgSig){_tgSig=s;if(!document.querySelector('#sheet.on')&&!document.querySelector('#tgView.on'))render();updateSelUI();}}},8000);
+setInterval(function(){if(typeof S!=='undefined'&&S.tab==='cloud'&&tgActive()){loadData();var s=TG.items.map(function(x){return x.key+':'+x.section;}).join('|');if(s!==_tgSig){_tgSig=s;if(!document.querySelector('#sheet.on')&&!document.querySelector('#tgView.on'))render();updateSelUI();}}},20000);
 })();
-</script><!--AP46-END--><!--AP46G-START--><style>
+</script><!--AP46-END--><!--AP47G-START--><style>
 body.selbar-hidden #selbar{display:none!important}
 body.sel main{padding-bottom:calc(160px + var(--sb))}
 #selToggle{position:fixed;right:12px;bottom:calc(126px + var(--sb));z-index:47;min-width:44px;height:44px;padding:0 14px;border-radius:999px;display:none;align-items:center;justify-content:center;background:linear-gradient(135deg,var(--acc),var(--acc2));color:#fff;font-weight:800;font-size:13px;border:0;box-shadow:0 6px 18px rgba(0,0,0,.3);cursor:pointer}
@@ -5812,8 +5812,22 @@ body.sel main{padding-bottom:calc(160px + var(--sb))}
 #selbar .selHide svg{width:18px;height:18px}
 </style><script>
 (function(){
-if(window._apPhase46G)return;window._apPhase46G=true;
+if(window._apPhase47G)return;window._apPhase47G=true;
 var chip=document.createElement('button');chip.id='selToggle';document.body.appendChild(chip);
+var lastLong=0;
+document.addEventListener('pointerdown',function(e){
+ var t=e.target&&e.target.closest?e.target.closest('.t'):null;
+ if(!t)return;
+ var s=Date.now();
+ var up=function(){var d=Date.now()-s;if(d>350)lastLong=Date.now();document.removeEventListener('pointerup',up);document.removeEventListener('pointercancel',up);};
+ document.addEventListener('pointerup',up);document.addEventListener('pointercancel',up);
+},true);
+setInterval(function(){
+ if(document.body.classList.contains('sel')){
+  var sh=document.querySelector('#sheet.on');
+  if(sh&&(Date.now()-lastLong)<1200){try{closeSheet();}catch(e){}}
+ }
+},150);
 function selCount(){try{if(typeof S!=='undefined'&&S&&S.sel)return S.sel.size;}catch(e){}return 0;}
 function st(){
  var s=selCount();
@@ -5822,7 +5836,6 @@ function st(){
  var hidden=document.body.classList.contains('selbar-hidden');
  chip.style.display='flex';
  chip.textContent=hidden?(s+' selected'):'⌄';
- chip.title=hidden?'Show action bar':'Hide action bar (keep selection)';
  var bar=document.getElementById('selbar');
  if(bar&&!hidden&&!bar.querySelector('.selHide')){
   var hb=document.createElement('button');hb.type='button';hb.className='selHide';hb.title='Hide bar (keep selection)';
@@ -5832,6 +5845,6 @@ function st(){
  }
 }
 chip.onclick=function(){document.body.classList.remove('selbar-hidden');st();};
-setInterval(st,300);
+setInterval(st,800);
 })();
-</script><!--AP46G-END-->
+</script><!--AP47G-END-->
